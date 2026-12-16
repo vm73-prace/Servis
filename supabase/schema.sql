@@ -45,7 +45,7 @@ create table public.technici (
 alter table public.technici add constraint technici_pkey PRIMARY KEY (id);
 alter table public.technici add constraint technici_ucet_fkey FOREIGN KEY (ucet) REFERENCES profily(id) ON DELETE SET NULL;
 alter table public.technici add constraint technici_ucet_key UNIQUE (ucet);
-alter table public.technici add constraint technici_user_id_fkey FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+alter table public.technici add constraint technici_user_id_fkey FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE SET NULL;
 CREATE UNIQUE INDEX technici_jmeno_firma ON public.technici USING btree (lower(jmeno));
 
 create table public.zaznamy (
@@ -82,7 +82,7 @@ create table public.zaznamy (
 comment on column public.zaznamy.stav is 'planovano = výjezd naplánovaný agentem/kanceláří, hotovo = provedená práce';
 comment on column public.zaznamy.pozadavek is 'ID požadavku kancelářského agenta (P-RRRR-NNN)';
 alter table public.zaznamy add constraint zaznamy_pkey PRIMARY KEY (id);
-alter table public.zaznamy add constraint zaznamy_user_id_fkey FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+alter table public.zaznamy add constraint zaznamy_user_id_fkey FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE RESTRICT;
 alter table public.zaznamy add constraint zaznamy_cesta_km_check CHECK ((cesta_km >= (0)::numeric));
 alter table public.zaznamy add constraint zaznamy_cesta_tam_hod_check CHECK ((cesta_tam_hod >= (0)::numeric));
 alter table public.zaznamy add constraint zaznamy_cesta_zpet_hod_check CHECK ((cesta_zpet_hod >= (0)::numeric));
