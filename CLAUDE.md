@@ -4,7 +4,7 @@ Mobilní PWA pro HVAC techniky: záznamy ze servisních výjezdů a montáží, 
 
 ## Zadání
 - Kdo: technici firmy, každý vlastní účet; admin = Vladan. Vladan na iPhonu, ostatní technici na Androidu.
-- Kde běží: GitHub Pages https://vm73.github.io/Servis/ + Supabase (sdílený projekt, viz níže) + OpenAI přes Edge Function.
+- Kde běží: GitHub Pages https://vm73-prace.github.io/Servis/ (repo `vm73-prace/Servis`, od 14. 12. 2026; dřív `VM73/Servis` – stará adresa nefunguje, PWA přeinstalovat) + Supabase (sdílený projekt, viz níže) + OpenAI přes Edge Function.
 - Hotovo když: záznam jde vytvořit z iPhonu (Siri zkratka i formulář) a z Androidu, je vidět všem technikům a adminovi, export do Excelu/textu funguje.
 
 ## Stack a nasazení
@@ -17,6 +17,16 @@ Mobilní PWA pro HVAC techniky: záznamy ze servisních výjezdů a montáží, 
 - Projekt `pqehuuamgecmdmrdhmza` sdílí 4 appky: Servis, Klima postupy (repo VM73/Klima), Kalibrace (schéma `kalibrace`, aplikace `kalibrace`), Oprávnění (schéma `opravneni`, aplikace `opravneni`, Edge Function `opravneni-vycteni`). Kuchařka se přesunula do projektu mtb-servis.
 - Přístup podle appky: `profily.aplikace` (pole hodnot `servis` / `klima` / `kalibrace` / `opravneni`). RLS každé tabulky musí kontrolovat svou appku, ne jen `aktivni`.
 - Tabulky této appky: `zaznamy`, `technici`, `profily`; Storage `fotky`, `nahravky`. RPC: `nastav_muj_token`, `prejmenuj_technika`.
+
+## Účty techniků (dočasné heslo)
+1. Supabase Dashboard → Authentication → Users → Add user → Create new user: e-mail technika, **Auto Confirm**, dočasné heslo zadává Vladan (nikdy do chatu ani repa).
+2. Trigger `novy_uzivatel` založí profil: role `technik`, `aktivni=false`, `aplikace={}`.
+3. Aktivovat a propojit (SQL nejdřív ukázat ke kontrole):
+   `update public.profily set aktivni=true, aplikace=array['servis'] where email='…';`
+   `update public.technici set ucet=(select id from auth.users where email='…') where jmeno='…';`
+   (alternativně v appce Nastavení → Uživatelé).
+4. Technikovi poslat odkaz https://vm73-prace.github.io/Servis/, heslo předat zvlášť; po prvním přihlášení si ho změní v Nastavení → Změna hesla (min. 8 znaků), appku si přidá na plochu.
+- Stav 16. 12. 2026: účty mají Miroslav Homer (`miroslav.homer@post.cz`, test na Androidu OK – záznam vidí admin) a Petr Choutka (`petr.choutka@seznam.cz`). Technik „Vladan Marek“ je zatím propojen s Gmailem; převod na `marekv@davidservis.cz` až po přepnutí tokenu Siri zkratky na osobní token účtu marekv@ (jinak se u starých/Siri záznamů změní autor a práva přes `moje_jmeno()`).
 
 ## Data
 - Typ záznamu: servis / montáž. Montáž = jeden záznam na den; vícedenní akce se zadá rozsahem od–do, hodiny po dnech zvlášť.
