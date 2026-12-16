@@ -20,8 +20,12 @@ Mobilní PWA pro HVAC techniky: záznamy ze servisních výjezdů a montáží, 
 - **Plán a kmenová data (migrace `firma_planovac`, spuštěná 16. 12. 2026 22:15, soubor `supabase/migrations/20261216221500_firma_planovac.sql`):**
   plán výjezdů je v **`planovac.terminy`** (+ `termin_technici`, `termin_materialy`, `termin_ukony`, `termin_fakturace`, `servisni_listy`,
   pohled `zarizeni_stav`, bucket `planovac-podpisy`); kmenová data (hlavička firmy, zákazníci, zařízení, materiál, dvojice, nepřítomnosti)
-  ve schématu **`firma`**; **technici zatím v `public.technici`** (nový sloupec `telefon`). **`zaznamy.termin_id` → `planovac.terminy`
-  existuje, ale appka ho zatím nepoužívá.**
+  ve schématu **`firma`** – v `firma.zakaznici` je **18 zákazníků** (vloženo 16. 12. 23:20 přes execute_sql, v historii migrací
+  není; soubor `supabase/migrations/20261216232000_zakaznici_ze_zaznamu.sql`, opakovatelný – `where not exists` podle `lower(nazev)`);
+  **technici zatím v `public.technici`** (nový sloupec `telefon`). **`zaznamy.termin_id` → `planovac.terminy`
+  existuje, ale appka ho zatím nepoužívá.** Dokončený termín (`hotovo`) znovu otevře jen kancelář/admin – hlídá trigger
+  `planovac.terminy_pred_ulozenim` (jinak chyba P0001, hint `znovu_otevrit`). Schémata `firma` a `planovac` jsou v API
+  (Exposed schemas), takže REST/klient je volá s hlavičkou schématu (`Accept-Profile` / `Content-Profile`).
 
 ## Účty techniků (dočasné heslo)
 1. Supabase Dashboard → Authentication → Users → Add user → Create new user: e-mail technika, **Auto Confirm**, dočasné heslo zadává Vladan (nikdy do chatu ani repa).
