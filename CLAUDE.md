@@ -26,7 +26,7 @@ Mobilní PWA pro HVAC techniky: záznamy ze servisních výjezdů a montáží, 
    `update public.technici set ucet=(select id from auth.users where email='…') where jmeno='…';`
    (alternativně v appce Nastavení → Uživatelé).
 4. Technikovi poslat odkaz https://vm73-prace.github.io/Servis/, heslo předat zvlášť; po prvním přihlášení si ho změní v Nastavení → Změna hesla (min. 8 znaků), appku si přidá na plochu.
-- Stav 16. 12. 2026: účty mají Miroslav Homer (`miroslav.homer@post.cz`, test na Androidu OK – záznam vidí admin) a Petr Choutka (`petr.choutka@seznam.cz`). Technik „Vladan Marek“ je zatím propojen s Gmailem; převod na `marekv@davidservis.cz` až po přepnutí tokenu Siri zkratky na osobní token účtu marekv@ (jinak se u starých/Siri záznamů změní autor a práva přes `moje_jmeno()`).
+- Stav 16. 12. 2026: účty mají Miroslav Homer (`miroslav.homer@post.cz`, test na Androidu OK – záznam vidí admin) a Petr Choutka (`petr.choutka@seznam.cz`). Technik „Vladan Marek“ je od 16. 12. propojen s `marekv@davidservis.cz` (osobní token Siri zkratky, test OK); Gmail `vladanmarek@gmail.com` zůstává admin bez technika s 52 starými záznamy. Před rušením Gmail účtu upravit vazbu `technici.user_id` (smazání by smazalo techniky).
 
 ## Data
 - Typ záznamu: servis / montáž. Montáž = jeden záznam na den; vícedenní akce se zadá rozsahem od–do, hodiny po dnech zvlášť.
@@ -48,6 +48,7 @@ Mobilní PWA pro HVAC techniky: záznamy ze servisních výjezdů a montáží, 
 - SQL a RLS ověřit i druhým (neadmin) uživatelem a uživatelem, který má jen `klima`.
 
 ## Stav
+- **Verze 33 (16. 12. 2026):** Edge Function `servis` (nasazená verze 19) má výchozí `STRUCT_MODEL` = `gpt-5.4-mini` (`gpt-5-mini` OpenAI vypnulo 11. 12. 2026 → `model_not_found`). Secret `STRUCT_MODEL` = `gpt-5.4-mini` zůstává nastavený; přepis dál `gpt-4o-transcribe`. Frontend beze změny funkcí, jen číslo verze a cache `servis-v33`.
 - **Verze 32 (12. 12. 2026, etapa 3B – plánované výjezdy):** sloupce `zaznamy.stav` ('planovano'/'hotovo', výchozí hotovo) a `pozadavek` (P-RRRR-NNN agenta); RLS „firma - uprava“ pustí ke `stav='planovano'` každého s rolí (migrace `supabase/migrations/20261212105120_…`, `…105437_…`, spuštěné 12. 12.). V seznamu nahoře oddíl **Plánované** (od nejbližšího, štítek Plánováno + Dnes/Zítra, požadavek na kartě, tlačítko **Dokončit**); filtry a hledání platí i pro ně. Dokončit = formulář předvyplněný z řádku (datum zůstává, jde změnit; prázdní technici → přihlášený), uložení = UPDATE téhož řádku `stav='hotovo'`; běžná úprava plánovaného zůstane planovano; nový záznam stav neposílá. Souhrny, kalendář/vytížení a exporty (CSV, text) jen hotovo (`hotoveVyberu()`). Pozor: `stav` = objekt filtrů, pole záznamu je `z.stav` (`jePlan(z)`). `?debug=1` loguje počet plánovaných a Dokončit (id).
 - **Další krok: etapa 3C v kancelar-agent** (agent zapisuje plánované výjezdy do `zaznamy`). Živou zkoušku s plánovaným řádkem v ostré DB udělá chat po nasazení nebo agent v 3C.
 - Verze 31: v Nastavení → Uživatelé přepínače aplikací Servis a Klima – mění `profily.aplikace`, ostatní hodnoty zachová; sám sobě Servis odebrat nejde). v30: schválený účet bez `servis` vidí hlášku „Účet nemá přístup k Servisu“.

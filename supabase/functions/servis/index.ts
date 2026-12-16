@@ -30,7 +30,7 @@ const OPENAI_API_KEY = Deno.env.get("OPENAI_API_KEY") ?? "";
 const SHORTCUT_TOKEN = Deno.env.get("SHORTCUT_TOKEN") ?? "";
 const OWNER_USER_ID = Deno.env.get("OWNER_USER_ID") ?? "";
 const TRANSCRIBE_MODEL = Deno.env.get("TRANSCRIBE_MODEL") ?? "gpt-4o-transcribe";
-const STRUCT_MODEL = Deno.env.get("STRUCT_MODEL") ?? "gpt-5-mini";
+const STRUCT_MODEL = Deno.env.get("STRUCT_MODEL") ?? "gpt-5.4-mini";
 
 const supabase = createClient(
   Deno.env.get("SUPABASE_URL")!,
