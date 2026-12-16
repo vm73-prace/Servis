@@ -6,6 +6,8 @@
 --             doplněno schéma opravneni (čtením přes konektor, v DB se nic neměnilo).
 -- 2026-12-07: doplněna práva (GRANT) k tabulkám opravneni a k funkcím public.
 -- 2026-12-12: zaznamy.stav (planovano/hotovo) + pozadavek, politika "firma - uprava" i pro plánované (migrace 20261212*).
+-- 2026-12-16: schémata firma + planovac, technici.telefon, zaznamy.termin_id → planovac.terminy, bucket planovac-podpisy
+--             (migrace 20261216221500_firma_planovac, v DB verze 20261216210423; oddíl doplněn čtením z DB).
 -- Slouží jako záloha a zdroj pravdy; změny dělat novou migrací
 -- v supabase/migrations/ a tento soubor pak obnovit.
 -- Neobsahuje data ani klíče.
@@ -40,7 +42,8 @@ create table public.technici (
   ja boolean not null default false,
   aktivni boolean not null default true,
   vytvoreno timestamp with time zone not null default now(),
-  ucet uuid
+  ucet uuid,
+  telefon text
 );
 alter table public.technici add constraint technici_pkey PRIMARY KEY (id);
 alter table public.technici add constraint technici_ucet_fkey FOREIGN KEY (ucet) REFERENCES profily(id) ON DELETE SET NULL;
@@ -77,7 +80,8 @@ create table public.zaznamy (
   technici text[] not null default '{}'::text[],
   hodiny_technici jsonb,
   stav text not null default 'hotovo'::text,
-  pozadavek text
+  pozadavek text,
+  termin_id uuid
 );
 comment on column public.zaznamy.stav is 'planovano = výjezd naplánovaný agentem/kanceláří, hotovo = provedená práce';
 comment on column public.zaznamy.pozadavek is 'ID požadavku kancelářského agenta (P-RRRR-NNN)';
@@ -867,3 +871,499 @@ create policy "opravneni - zmena dokladu" on storage.objects as PERMISSIVE for U
   with check (((bucket_id = 'opravneni-doklady'::text) AND ( SELECT opravneni.je_spravce() AS je_spravce)));
 create policy "opravneni - mazani dokladu" on storage.objects as PERMISSIVE for DELETE to authenticated
   using (((bucket_id = 'opravneni-doklady'::text) AND ( SELECT opravneni.je_spravce() AS je_spravce)));
+
+-- =====================================================================
+-- FIRMA + PLÁNOVAČ (schémata firma a planovac, migrace 20261216221500_firma_planovac;
+-- snímek čtením z DB 2026-12-16, nic nebylo změněno)
+-- firma = kmenová data (hlavička firmy, zákazníci, zařízení, materiál, dvojice techniků,
+-- nepřítomnosti); technici zůstávají v public.technici.
+-- planovac = jediný zdroj pravdy o plánovaných výjezdech (terminy + vazby);
+-- public.zaznamy.termin_id odkazuje na termín (appka Servis ho zatím nepoužívá).
+-- Přístup: firma čte aktivní profil (firma.je_aktivni), spravuje kancelář/admin;
+-- planovac čte každý s rolí (planovac.smi), upravuje kancelář/admin, autor termínu
+-- nebo přidělený technik (planovac.smi_upravit_termin).
+-- =====================================================================
+create schema if not exists firma;
+create schema if not exists planovac;
+grant usage on schema firma, planovac to authenticated, service_role;
+revoke all on schema firma, planovac from anon;
+
+-- ---------- Tabulky firma ----------
+create table firma.hlavicka (
+  id smallint not null default 1,
+  nazev text,
+  adresa text,
+  ico text,
+  dic text,
+  telefon text,
+  email text,
+  upraveno timestamp with time zone not null default now()
+);
+alter table firma.hlavicka add constraint hlavicka_pkey PRIMARY KEY (id);
+alter table firma.hlavicka add constraint hlavicka_id_check CHECK ((id = 1));
+-- jediný řádek: insert into firma.hlavicka (id) values (1) on conflict (id) do nothing;
+
+create table firma.zakaznici (
+  id uuid not null default gen_random_uuid(),
+  nazev text not null,
+  adresa text,
+  ico text,
+  kontakt text,
+  telefon text,
+  email text,
+  poznamka text,
+  aktivni boolean not null default true,
+  vytvoreno timestamp with time zone not null default now(),
+  upraveno timestamp with time zone not null default now()
+);
+alter table firma.zakaznici add constraint zakaznici_pkey PRIMARY KEY (id);
+CREATE INDEX zakaznici_nazev ON firma.zakaznici USING btree (lower(nazev));
+
+create table firma.materialy (
+  id uuid not null default gen_random_uuid(),
+  nazev text not null,
+  kod text,
+  jednotka text not null default 'ks'::text,
+  aktivni boolean not null default true,
+  vytvoreno timestamp with time zone not null default now(),
+  upraveno timestamp with time zone not null default now()
+);
+alter table firma.materialy add constraint materialy_pkey PRIMARY KEY (id);
+CREATE INDEX materialy_nazev ON firma.materialy USING btree (lower(nazev));
+
+create table firma.zarizeni (
+  id uuid not null default gen_random_uuid(),
+  zakaznik_id uuid not null,
+  nazev text not null,
+  typ text,
+  vyrobce text,
+  model text,
+  vyrobni_cislo text,
+  umisteni text,
+  interval_mesicu integer not null default 12,
+  posledni_servis date,
+  poznamka text,
+  aktivni boolean not null default true,
+  vytvoreno timestamp with time zone not null default now(),
+  upraveno timestamp with time zone not null default now()
+);
+alter table firma.zarizeni add constraint zarizeni_pkey PRIMARY KEY (id);
+alter table firma.zarizeni add constraint zarizeni_zakaznik_id_fkey FOREIGN KEY (zakaznik_id) REFERENCES firma.zakaznici(id) ON DELETE RESTRICT;
+alter table firma.zarizeni add constraint zarizeni_interval_mesicu_check CHECK (((interval_mesicu >= 1) AND (interval_mesicu <= 120)));
+CREATE INDEX zarizeni_zakaznik ON firma.zarizeni USING btree (zakaznik_id);
+
+create table firma.dvojice (
+  id uuid not null default gen_random_uuid(),
+  technik_a uuid not null,
+  technik_b uuid not null
+);
+alter table firma.dvojice add constraint dvojice_pkey PRIMARY KEY (id);
+alter table firma.dvojice add constraint dvojice_technik_a_fkey FOREIGN KEY (technik_a) REFERENCES public.technici(id) ON DELETE CASCADE;
+alter table firma.dvojice add constraint dvojice_technik_b_fkey FOREIGN KEY (technik_b) REFERENCES public.technici(id) ON DELETE CASCADE;
+alter table firma.dvojice add constraint dvojice_check CHECK ((technik_a <> technik_b));
+CREATE UNIQUE INDEX dvojice_unik ON firma.dvojice USING btree (LEAST(technik_a, technik_b), GREATEST(technik_a, technik_b));
+
+create table firma.nepritomnosti (
+  id uuid not null default gen_random_uuid(),
+  technik_id uuid not null,
+  datum_od date not null,
+  datum_do date not null,
+  druh text not null default 'Dovolená'::text,
+  cast_dne text not null default 'cely'::text,
+  poznamka text,
+  vytvoril uuid default auth.uid(),
+  vytvoreno timestamp with time zone not null default now()
+);
+alter table firma.nepritomnosti add constraint nepritomnosti_pkey PRIMARY KEY (id);
+alter table firma.nepritomnosti add constraint nepritomnosti_technik_id_fkey FOREIGN KEY (technik_id) REFERENCES public.technici(id) ON DELETE CASCADE;
+alter table firma.nepritomnosti add constraint nepritomnosti_vytvoril_fkey FOREIGN KEY (vytvoril) REFERENCES public.profily(id) ON DELETE SET NULL;
+alter table firma.nepritomnosti add constraint nepritomnosti_cast_dne_check CHECK ((cast_dne = ANY (ARRAY['cely'::text, 'dopoledne'::text, 'odpoledne'::text])));
+alter table firma.nepritomnosti add constraint nepritomnosti_check CHECK ((datum_do >= datum_od));
+alter table firma.nepritomnosti add constraint nepritomnosti_druh_check CHECK ((druh = ANY (ARRAY['Dovolená'::text, 'Školení'::text, 'Lékař'::text, 'Náhradní volno'::text, 'Jiné'::text])));
+CREATE INDEX nepritomnosti_technik ON firma.nepritomnosti USING btree (technik_id, datum_od, datum_do);
+
+-- ---------- Tabulky planovac ----------
+create table planovac.terminy (
+  id uuid not null default gen_random_uuid(),
+  typ text not null default 'servis'::text,
+  datum_od date not null,
+  datum_do date not null,
+  cas time without time zone,
+  nazev text not null,
+  ev_cislo text,
+  zakaznik_id uuid,
+  zarizeni_id uuid,
+  misto text,
+  adresa text,
+  predmet text,
+  vyrobce text,
+  druh_servisu text,
+  typ_zarizeni text,
+  telefon text,
+  poznamka text,
+  stav text not null default 'planovano'::text,
+  dokoncil uuid,
+  dokonceno_kdy timestamp with time zone,
+  uctovani text,
+  pozadavek text,
+  zdroj text not null default 'kancelar'::text,
+  vytvoril uuid default auth.uid(),
+  vytvoreno timestamp with time zone not null default now(),
+  upraveno timestamp with time zone not null default now()
+);
+alter table planovac.terminy add constraint terminy_pkey PRIMARY KEY (id);
+alter table planovac.terminy add constraint terminy_dokoncil_fkey FOREIGN KEY (dokoncil) REFERENCES public.profily(id) ON DELETE SET NULL;
+alter table planovac.terminy add constraint terminy_vytvoril_fkey FOREIGN KEY (vytvoril) REFERENCES public.profily(id) ON DELETE SET NULL;
+alter table planovac.terminy add constraint terminy_zakaznik_id_fkey FOREIGN KEY (zakaznik_id) REFERENCES firma.zakaznici(id) ON DELETE SET NULL;
+alter table planovac.terminy add constraint terminy_zarizeni_id_fkey FOREIGN KEY (zarizeni_id) REFERENCES firma.zarizeni(id) ON DELETE SET NULL;
+alter table planovac.terminy add constraint terminy_check CHECK ((datum_do >= datum_od));
+alter table planovac.terminy add constraint terminy_druh_servisu_check CHECK ((druh_servisu = ANY (ARRAY['periodicky'::text, 'jednorazovy'::text, 'oprava'::text])));
+alter table planovac.terminy add constraint terminy_pozadavek_check CHECK ((pozadavek ~ '^P-[0-9]{4}-[0-9]{3,}$'::text));
+alter table planovac.terminy add constraint terminy_stav_check CHECK ((stav = ANY (ARRAY['planovano'::text, 'dokonceno'::text])));
+alter table planovac.terminy add constraint terminy_typ_check CHECK ((typ = ANY (ARRAY['servis'::text, 'montaz'::text])));
+alter table planovac.terminy add constraint terminy_uctovani_check CHECK ((uctovani = ANY (ARRAY['cn'::text, 'smlouva'::text])));
+alter table planovac.terminy add constraint terminy_zdroj_check CHECK ((zdroj = ANY (ARRAY['kancelar'::text, 'agent'::text, 'technik'::text])));
+CREATE INDEX terminy_datum ON planovac.terminy USING btree (datum_od, datum_do);
+CREATE INDEX terminy_zarizeni ON planovac.terminy USING btree (zarizeni_id) WHERE (zarizeni_id IS NOT NULL);
+CREATE INDEX terminy_zakaznik ON planovac.terminy USING btree (zakaznik_id) WHERE (zakaznik_id IS NOT NULL);
+CREATE UNIQUE INDEX terminy_pozadavek ON planovac.terminy USING btree (pozadavek) WHERE (pozadavek IS NOT NULL);
+
+create table planovac.termin_technici (
+  termin_id uuid not null,
+  technik_id uuid not null
+);
+alter table planovac.termin_technici add constraint termin_technici_pkey PRIMARY KEY (termin_id, technik_id);
+alter table planovac.termin_technici add constraint termin_technici_technik_id_fkey FOREIGN KEY (technik_id) REFERENCES public.technici(id) ON DELETE RESTRICT;
+alter table planovac.termin_technici add constraint termin_technici_termin_id_fkey FOREIGN KEY (termin_id) REFERENCES planovac.terminy(id) ON DELETE CASCADE;
+CREATE INDEX termin_technici_technik ON planovac.termin_technici USING btree (technik_id);
+
+create table planovac.termin_materialy (
+  id uuid not null default gen_random_uuid(),
+  termin_id uuid not null,
+  material_id uuid not null,
+  mnozstvi numeric(10,2) not null default 1,
+  poradi integer not null default 0
+);
+alter table planovac.termin_materialy add constraint termin_materialy_pkey PRIMARY KEY (id);
+alter table planovac.termin_materialy add constraint termin_materialy_material_id_fkey FOREIGN KEY (material_id) REFERENCES firma.materialy(id) ON DELETE RESTRICT;
+alter table planovac.termin_materialy add constraint termin_materialy_termin_id_fkey FOREIGN KEY (termin_id) REFERENCES planovac.terminy(id) ON DELETE CASCADE;
+alter table planovac.termin_materialy add constraint termin_materialy_mnozstvi_check CHECK ((mnozstvi > (0)::numeric));
+CREATE INDEX termin_materialy_termin ON planovac.termin_materialy USING btree (termin_id);
+
+create table planovac.termin_ukony (
+  id uuid not null default gen_random_uuid(),
+  termin_id uuid not null,
+  text text not null,
+  hotovo boolean not null default false,
+  poradi integer not null default 0
+);
+alter table planovac.termin_ukony add constraint termin_ukony_pkey PRIMARY KEY (id);
+alter table planovac.termin_ukony add constraint termin_ukony_termin_id_fkey FOREIGN KEY (termin_id) REFERENCES planovac.terminy(id) ON DELETE CASCADE;
+CREATE INDEX termin_ukony_termin ON planovac.termin_ukony USING btree (termin_id);
+
+create table planovac.termin_fakturace (
+  termin_id uuid not null,
+  cislo_faktury text,
+  castka numeric(12,2),
+  upraveno timestamp with time zone not null default now()
+);
+alter table planovac.termin_fakturace add constraint termin_fakturace_pkey PRIMARY KEY (termin_id);
+alter table planovac.termin_fakturace add constraint termin_fakturace_termin_id_fkey FOREIGN KEY (termin_id) REFERENCES planovac.terminy(id) ON DELETE CASCADE;
+alter table planovac.termin_fakturace add constraint termin_fakturace_castka_check CHECK ((castka >= (0)::numeric));
+
+create table planovac.servisni_listy (
+  termin_id uuid not null,
+  udaje jsonb not null default '{}'::jsonb,
+  podpis_cesta text,
+  podepsano timestamp with time zone,
+  upraveno timestamp with time zone not null default now()
+);
+alter table planovac.servisni_listy add constraint servisni_listy_pkey PRIMARY KEY (termin_id);
+alter table planovac.servisni_listy add constraint servisni_listy_termin_id_fkey FOREIGN KEY (termin_id) REFERENCES planovac.terminy(id) ON DELETE CASCADE;
+
+-- Vazba z public.zaznamy na termín (sloupec termin_id je v create table public.zaznamy výše)
+alter table public.zaznamy add constraint zaznamy_termin_id_fkey FOREIGN KEY (termin_id) REFERENCES planovac.terminy(id) ON DELETE SET NULL;
+CREATE INDEX zaznamy_termin ON public.zaznamy USING btree (termin_id) WHERE (termin_id IS NOT NULL);
+
+-- ---------- Funkce ----------
+CREATE OR REPLACE FUNCTION firma.je_aktivni()
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  select exists (select 1 from public.profily
+    where id = (select auth.uid()) and aktivni
+      and aplikace && array['servis', 'klima', 'kalibrace', 'opravneni']);
+$function$;
+
+CREATE OR REPLACE FUNCTION firma.je_kancelar()
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  select coalesce(public.moje_role() in ('admin', 'kancelar'), false);
+$function$;
+
+CREATE OR REPLACE FUNCTION firma.muj_technik()
+ RETURNS uuid
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  select id from public.technici where ucet = (select auth.uid()) limit 1;
+$function$;
+
+CREATE OR REPLACE FUNCTION firma.nastav_upraveno()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+begin
+  new.upraveno := now();
+  return new;
+end;
+$function$;
+
+CREATE OR REPLACE FUNCTION planovac.smi()
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  select public.moje_role() is not null;
+$function$;
+
+CREATE OR REPLACE FUNCTION planovac.smi_upravit_termin(t uuid)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  select public.moje_role() is not null and (
+       public.moje_role() in ('admin', 'kancelar')
+    or exists (select 1 from planovac.terminy
+                where id = t and vytvoril = (select auth.uid()))
+    or exists (select 1 from planovac.termin_technici
+                where termin_id = t and technik_id = firma.muj_technik())
+  );
+$function$;
+
+CREATE OR REPLACE FUNCTION planovac.terminy_pred_ulozenim()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SET search_path TO ''
+AS $function$
+begin
+  new.datum_do := coalesce(new.datum_do, new.datum_od);
+  new.upraveno := now();
+
+  if new.stav = 'dokonceno'
+     and (tg_op = 'INSERT' or old.stav is distinct from 'dokonceno') then
+    new.dokoncil      := coalesce(new.dokoncil, auth.uid());
+    new.dokonceno_kdy := coalesce(new.dokonceno_kdy, now());
+  elsif new.stav = 'planovano' then
+    if tg_op = 'UPDATE' and old.stav = 'dokonceno'
+       and auth.uid() is not null and not firma.je_kancelar() then
+      raise exception 'Dokončený termín může znovu otevřít jen kancelář nebo admin.'
+        using errcode = 'P0001', hint = 'znovu_otevrit';
+    end if;
+    new.dokoncil      := null;
+    new.dokonceno_kdy := null;
+  end if;
+  return new;
+end;
+$function$;
+
+CREATE OR REPLACE FUNCTION planovac.kontrola_nepritomnosti()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  v_od    date;
+  v_do    date;
+  v_jmeno text;
+  v_druh  text;
+begin
+  if tg_table_name = 'termin_technici' then
+    select datum_od, coalesce(datum_do, datum_od) into v_od, v_do
+      from planovac.terminy where id = new.termin_id;
+    select t.jmeno, n.druh into v_jmeno, v_druh
+      from firma.nepritomnosti n
+      join public.technici t on t.id = n.technik_id
+     where n.technik_id = new.technik_id
+       and n.cast_dne = 'cely'
+       and n.datum_od <= v_do and n.datum_do >= v_od
+     limit 1;
+  else
+    if new.datum_od is not distinct from old.datum_od
+       and new.datum_do is not distinct from old.datum_do then
+      return new;
+    end if;
+    v_od := new.datum_od;
+    v_do := coalesce(new.datum_do, new.datum_od);
+    select t.jmeno, n.druh into v_jmeno, v_druh
+      from planovac.termin_technici tt
+      join firma.nepritomnosti n on n.technik_id = tt.technik_id
+      join public.technici t on t.id = tt.technik_id
+     where tt.termin_id = new.id
+       and n.cast_dne = 'cely'
+       and n.datum_od <= v_do and n.datum_do >= v_od
+     limit 1;
+  end if;
+
+  if v_jmeno is not null then
+    raise exception 'Nelze přidělit: % (%) je v termínu nepřítomen.', v_jmeno, lower(v_druh)
+      using errcode = 'P0001', hint = 'nepritomnost';
+  end if;
+  return new;
+end;
+$function$;
+
+-- ---------- Triggery ----------
+CREATE TRIGGER upraveno BEFORE UPDATE ON firma.hlavicka FOR EACH ROW EXECUTE FUNCTION firma.nastav_upraveno();
+CREATE TRIGGER upraveno BEFORE UPDATE ON firma.zakaznici FOR EACH ROW EXECUTE FUNCTION firma.nastav_upraveno();
+CREATE TRIGGER upraveno BEFORE UPDATE ON firma.materialy FOR EACH ROW EXECUTE FUNCTION firma.nastav_upraveno();
+CREATE TRIGGER upraveno BEFORE UPDATE ON firma.zarizeni FOR EACH ROW EXECUTE FUNCTION firma.nastav_upraveno();
+CREATE TRIGGER upraveno BEFORE UPDATE ON planovac.termin_fakturace FOR EACH ROW EXECUTE FUNCTION firma.nastav_upraveno();
+CREATE TRIGGER upraveno BEFORE UPDATE ON planovac.servisni_listy FOR EACH ROW EXECUTE FUNCTION firma.nastav_upraveno();
+CREATE TRIGGER terminy_pred_ulozenim BEFORE INSERT OR UPDATE ON planovac.terminy FOR EACH ROW EXECUTE FUNCTION planovac.terminy_pred_ulozenim();
+CREATE TRIGGER terminy_nepritomnost BEFORE UPDATE OF datum_od, datum_do ON planovac.terminy FOR EACH ROW EXECUTE FUNCTION planovac.kontrola_nepritomnosti();
+CREATE TRIGGER termin_technici_nepritomnost BEFORE INSERT OR UPDATE ON planovac.termin_technici FOR EACH ROW EXECUTE FUNCTION planovac.kontrola_nepritomnosti();
+
+-- ---------- Pohled: stav zařízení (příští servis, po termínu, naplánováno) ----------
+create or replace view planovac.zarizeni_stav with (security_invoker=true) as
+ SELECT z.id,
+    z.zakaznik_id,
+    z.nazev,
+    z.typ,
+    z.vyrobce,
+    z.model,
+    z.vyrobni_cislo,
+    z.umisteni,
+    z.interval_mesicu,
+    z.posledni_servis,
+    z.poznamka,
+    z.aktivni,
+    z.vytvoreno,
+    z.upraveno,
+    l.posledni,
+    x.pristi,
+    p.naplanovano,
+        CASE
+            WHEN p.naplanovano IS NOT NULL THEN 'naplanovano'::text
+            WHEN x.pristi < CURRENT_DATE THEN 'po_terminu'::text
+            WHEN x.pristi <= (CURRENT_DATE + 30) THEN 'do_30_dnu'::text
+            ELSE 'v_poradku'::text
+        END AS stav
+   FROM firma.zarizeni z
+     CROSS JOIN LATERAL ( SELECT GREATEST(z.posledni_servis, ( SELECT max(t.datum_do) AS max
+                   FROM planovac.terminy t
+                  WHERE t.zarizeni_id = z.id AND t.typ = 'servis'::text AND t.stav = 'dokonceno'::text)) AS posledni) l
+     CROSS JOIN LATERAL ( SELECT COALESCE((l.posledni + make_interval(months => z.interval_mesicu))::date, CURRENT_DATE) AS pristi) x
+     CROSS JOIN LATERAL ( SELECT min(t.datum_od) AS naplanovano
+           FROM planovac.terminy t
+          WHERE t.zarizeni_id = z.id AND t.stav = 'planovano'::text AND t.datum_do >= CURRENT_DATE) p
+  WHERE z.aktivni;
+
+-- ---------- Práva (stav v DB 2026-12-16: tabulky i funkce jen authenticated + service_role, anon nic) ----------
+grant select, insert, update, delete on all tables in schema firma, planovac to authenticated, service_role;
+revoke all on all tables in schema firma, planovac from anon;
+revoke execute on all functions in schema firma, planovac from public, anon;
+grant execute on all functions in schema firma, planovac to authenticated, service_role;
+
+-- ---------- RLS ----------
+alter table firma.hlavicka enable row level security;
+alter table firma.zakaznici enable row level security;
+alter table firma.materialy enable row level security;
+alter table firma.zarizeni enable row level security;
+alter table firma.dvojice enable row level security;
+alter table firma.nepritomnosti enable row level security;
+alter table planovac.terminy enable row level security;
+alter table planovac.termin_technici enable row level security;
+alter table planovac.termin_materialy enable row level security;
+alter table planovac.termin_ukony enable row level security;
+alter table planovac.termin_fakturace enable row level security;
+alter table planovac.servisni_listy enable row level security;
+
+create policy "dvojice - cteni" on firma.dvojice as PERMISSIVE for SELECT to authenticated
+  using (firma.je_aktivni());
+create policy "dvojice - sprava" on firma.dvojice as PERMISSIVE for ALL to authenticated
+  using ((moje_role() = 'admin'::text))
+  with check ((moje_role() = 'admin'::text));
+create policy "hlavicka - cteni" on firma.hlavicka as PERMISSIVE for SELECT to authenticated
+  using (firma.je_aktivni());
+create policy "hlavicka - sprava" on firma.hlavicka as PERMISSIVE for ALL to authenticated
+  using ((moje_role() = 'admin'::text))
+  with check ((moje_role() = 'admin'::text));
+create policy "materialy - cteni" on firma.materialy as PERMISSIVE for SELECT to authenticated
+  using (firma.je_aktivni());
+create policy "materialy - sprava" on firma.materialy as PERMISSIVE for ALL to authenticated
+  using (firma.je_kancelar())
+  with check (firma.je_kancelar());
+create policy "nepritomnosti - cteni" on firma.nepritomnosti as PERMISSIVE for SELECT to authenticated
+  using (firma.je_aktivni());
+create policy "nepritomnosti - sprava" on firma.nepritomnosti as PERMISSIVE for ALL to authenticated
+  using (firma.je_kancelar())
+  with check (firma.je_kancelar());
+create policy "zakaznici - cteni" on firma.zakaznici as PERMISSIVE for SELECT to authenticated
+  using (firma.je_aktivni());
+create policy "zakaznici - sprava" on firma.zakaznici as PERMISSIVE for ALL to authenticated
+  using (firma.je_kancelar())
+  with check (firma.je_kancelar());
+create policy "zarizeni - cteni" on firma.zarizeni as PERMISSIVE for SELECT to authenticated
+  using (firma.je_aktivni());
+create policy "zarizeni - sprava" on firma.zarizeni as PERMISSIVE for ALL to authenticated
+  using (firma.je_kancelar())
+  with check (firma.je_kancelar());
+
+create policy "terminy - cteni" on planovac.terminy as PERMISSIVE for SELECT to authenticated
+  using (planovac.smi());
+create policy "terminy - vlozeni" on planovac.terminy as PERMISSIVE for INSERT to authenticated
+  with check ((planovac.smi() AND (vytvoril = ( SELECT auth.uid() AS uid))));
+create policy "terminy - uprava" on planovac.terminy as PERMISSIVE for UPDATE to authenticated
+  using (planovac.smi_upravit_termin(id))
+  with check (planovac.smi());
+create policy "terminy - mazani" on planovac.terminy as PERMISSIVE for DELETE to authenticated
+  using ((firma.je_kancelar() OR (planovac.smi() AND (vytvoril = ( SELECT auth.uid() AS uid)))));
+create policy "termin_technici - cteni" on planovac.termin_technici as PERMISSIVE for SELECT to authenticated
+  using (planovac.smi());
+create policy "termin_technici - vlozeni" on planovac.termin_technici as PERMISSIVE for INSERT to authenticated
+  with check ((firma.je_kancelar() OR ((technik_id = firma.muj_technik()) AND planovac.smi_upravit_termin(termin_id))));
+create policy "termin_technici - mazani" on planovac.termin_technici as PERMISSIVE for DELETE to authenticated
+  using ((firma.je_kancelar() OR ((technik_id = firma.muj_technik()) AND (EXISTS ( SELECT 1
+   FROM planovac.terminy
+  WHERE ((terminy.id = termin_technici.termin_id) AND (terminy.vytvoril = ( SELECT auth.uid() AS uid))))))));
+create policy "termin_materialy - cteni" on planovac.termin_materialy as PERMISSIVE for SELECT to authenticated
+  using (planovac.smi());
+create policy "termin_materialy - sprava" on planovac.termin_materialy as PERMISSIVE for ALL to authenticated
+  using (planovac.smi_upravit_termin(termin_id))
+  with check (planovac.smi_upravit_termin(termin_id));
+create policy "termin_ukony - cteni" on planovac.termin_ukony as PERMISSIVE for SELECT to authenticated
+  using (planovac.smi());
+create policy "termin_ukony - sprava" on planovac.termin_ukony as PERMISSIVE for ALL to authenticated
+  using (planovac.smi_upravit_termin(termin_id))
+  with check (planovac.smi_upravit_termin(termin_id));
+create policy "termin_fakturace - sprava" on planovac.termin_fakturace as PERMISSIVE for ALL to authenticated
+  using (firma.je_kancelar())
+  with check (firma.je_kancelar());
+create policy "servisni_listy - cteni" on planovac.servisni_listy as PERMISSIVE for SELECT to authenticated
+  using (planovac.smi());
+create policy "servisni_listy - sprava" on planovac.servisni_listy as PERMISSIVE for ALL to authenticated
+  using (planovac.smi_upravit_termin(termin_id))
+  with check (planovac.smi_upravit_termin(termin_id));
+
+-- ---------- Storage: podpisy servisních listů ve složce <termin_id>/… ----------
+insert into storage.buckets (id, name, public)
+  values ('planovac-podpisy', 'planovac-podpisy', false);
+create policy "planovac-podpisy - cteni" on storage.objects as PERMISSIVE for SELECT to authenticated
+  using (((bucket_id = 'planovac-podpisy'::text) AND planovac.smi()));
+create policy "planovac-podpisy - zapis" on storage.objects as PERMISSIVE for INSERT to authenticated
+  with check (((bucket_id = 'planovac-podpisy'::text) AND planovac.smi_upravit_termin(((storage.foldername(name))[1])::uuid)));
+create policy "planovac-podpisy - uprava" on storage.objects as PERMISSIVE for UPDATE to authenticated
+  using (((bucket_id = 'planovac-podpisy'::text) AND planovac.smi_upravit_termin(((storage.foldername(name))[1])::uuid)));
+create policy "planovac-podpisy - mazani" on storage.objects as PERMISSIVE for DELETE to authenticated
+  using (((bucket_id = 'planovac-podpisy'::text) AND planovac.smi_upravit_termin(((storage.foldername(name))[1])::uuid)));

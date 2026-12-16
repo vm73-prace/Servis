@@ -17,6 +17,11 @@ Mobilní PWA pro HVAC techniky: záznamy ze servisních výjezdů a montáží, 
 - Projekt `pqehuuamgecmdmrdhmza` sdílí 4 appky: Servis, Klima postupy (repo VM73/Klima), Kalibrace (schéma `kalibrace`, aplikace `kalibrace`), Oprávnění (schéma `opravneni`, aplikace `opravneni`, Edge Function `opravneni-vycteni`). Kuchařka se přesunula do projektu mtb-servis.
 - Přístup podle appky: `profily.aplikace` (pole hodnot `servis` / `klima` / `kalibrace` / `opravneni`). RLS každé tabulky musí kontrolovat svou appku, ne jen `aktivni`.
 - Tabulky této appky: `zaznamy`, `technici`, `profily`; Storage `fotky`, `nahravky`. RPC: `nastav_muj_token`, `prejmenuj_technika`.
+- **Plán a kmenová data (migrace `firma_planovac`, spuštěná 16. 12. 2026 22:15, soubor `supabase/migrations/20261216221500_firma_planovac.sql`):**
+  plán výjezdů je v **`planovac.terminy`** (+ `termin_technici`, `termin_materialy`, `termin_ukony`, `termin_fakturace`, `servisni_listy`,
+  pohled `zarizeni_stav`, bucket `planovac-podpisy`); kmenová data (hlavička firmy, zákazníci, zařízení, materiál, dvojice, nepřítomnosti)
+  ve schématu **`firma`**; **technici zatím v `public.technici`** (nový sloupec `telefon`). **`zaznamy.termin_id` → `planovac.terminy`
+  existuje, ale appka ho zatím nepoužívá.**
 
 ## Účty techniků (dočasné heslo)
 1. Supabase Dashboard → Authentication → Users → Add user → Create new user: e-mail technika, **Auto Confirm**, dočasné heslo zadává Vladan (nikdy do chatu ani repa).
@@ -52,7 +57,8 @@ Mobilní PWA pro HVAC techniky: záznamy ze servisních výjezdů a montáží, 
   - Upozornění: `kalibrace.*` (owner) a `opravneni.uzivatele` (user_id) mají stále on delete cascade na `auth.users`.
 - **Verze 33 (16. 12. 2026):** Edge Function `servis` (nasazená verze 19) má výchozí `STRUCT_MODEL` = `gpt-5.4-mini` (`gpt-5-mini` OpenAI vypnulo 11. 12. 2026 → `model_not_found`). Secret `STRUCT_MODEL` = `gpt-5.4-mini` zůstává nastavený; přepis dál `gpt-4o-transcribe`. Frontend beze změny funkcí, jen číslo verze a cache `servis-v33`.
 - **Verze 32 (12. 12. 2026, etapa 3B – plánované výjezdy):** sloupce `zaznamy.stav` ('planovano'/'hotovo', výchozí hotovo) a `pozadavek` (P-RRRR-NNN agenta); RLS „firma - uprava“ pustí ke `stav='planovano'` každého s rolí (migrace `supabase/migrations/20261212105120_…`, `…105437_…`, spuštěné 12. 12.). V seznamu nahoře oddíl **Plánované** (od nejbližšího, štítek Plánováno + Dnes/Zítra, požadavek na kartě, tlačítko **Dokončit**); filtry a hledání platí i pro ně. Dokončit = formulář předvyplněný z řádku (datum zůstává, jde změnit; prázdní technici → přihlášený), uložení = UPDATE téhož řádku `stav='hotovo'`; běžná úprava plánovaného zůstane planovano; nový záznam stav neposílá. Souhrny, kalendář/vytížení a exporty (CSV, text) jen hotovo (`hotoveVyberu()`). Pozor: `stav` = objekt filtrů, pole záznamu je `z.stav` (`jePlan(z)`). `?debug=1` loguje počet plánovaných a Dokončit (id).
-- **Další krok: etapa 3C v kancelar-agent** (agent zapisuje plánované výjezdy do `zaznamy`). Živou zkoušku s plánovaným řádkem v ostré DB udělá chat po nasazení nebo agent v 3C.
+- **16. 12. 2026: plán se přesunul do `planovac.terminy`** (viz Sdílený Supabase projekt); etapa 3C v kancelar-agent (zápis plánovaných do `zaznamy`) je pozastavená.
+- ~~Další krok: etapa 3C v kancelar-agent~~ (agent zapisuje plánované výjezdy do `zaznamy`). Živou zkoušku s plánovaným řádkem v ostré DB udělá chat po nasazení nebo agent v 3C.
 - Verze 31: v Nastavení → Uživatelé přepínače aplikací Servis a Klima – mění `profily.aplikace`, ostatní hodnoty zachová; sám sobě Servis odebrat nejde). v30: schválený účet bez `servis` vidí hlášku „Účet nemá přístup k Servisu“.
 - Plánováno: propojení s plánovačem výjezdů (záznam ↔ naplánovaný termín), servisní list předvyplněný z plánu, podpis zákazníka, bez cen na místě.
 
