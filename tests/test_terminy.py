@@ -10,7 +10,7 @@ from playwright.sync_api import sync_playwright
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_planovane import zaznam, RELACE, server, html_se_safe_area, pretece, box, REF, UID, KOREN, d  # noqa: E402
 
-SNIMKY = KOREN / "tests" / "screenshots" / "v34"
+SNIMKY = KOREN / "tests" / "screenshots" / "v35"
 
 # (název, viewport, dpr, mobil, safe-area nahoře, dole)
 ZARIZENI = [
@@ -177,7 +177,7 @@ def test_zarizeni(browser, base, zar):
     kratke = nazev.replace(" ", "_")
     ctx, page, mock, chyby_js = otevri_appku(browser, base, zar)
     logy = page.logy
-    over(nazev, "verze 34", "verze 34" in page.locator("#prihlaseni .verze").inner_text())
+    over(nazev, "verze 35", "verze 35" in page.locator("#prihlaseni .verze").inner_text())
     over(nazev, "debug: počty z plánovače", any("plánovač načten" in l for l in logy), str([l for l in logy if "plánov" in l])[:200])
     over(nazev, "GET planovac.terminy + firma.*", "planovac.terminy" in mock.get and "firma.nepritomnosti" in mock.get
          and "firma.dvojice" in mock.get and "firma.materialy" in mock.get and "firma.zarizeni" in mock.get and "firma.zakaznici" in mock.get, str(mock.get))
@@ -390,6 +390,82 @@ def test_zarizeni(browser, base, zar):
     over(nazev, "bez plánovače: bez chyb JS", not chyby_js, str(chyby_js)[:200])
     ctx.close()
 
+# ---------- v35: tečky techniků v kalendáři (jen PC ≥ 1400 px) ----------
+def test_tecky(browser, base, zar):
+    nazev, (w, h), *_ = zar
+    ctx, page, mock, chyby_js = otevri_appku(browser, base, zar)
+    dny = page.evaluate("pracovniDny(kalMesic)")
+    A, B, C = dny[0], dny[1], dny[2]
+    # řízená data: záznamy + termíny + nepřítomnosti, pak znovu načíst
+    mock.zaznamy = [
+        zaznam("a1000000-0000-4000-8000-000000000001", A, zakaznik="Hotový Alfa", technici=["Jan Novák"]),
+        zaznam("a1000000-0000-4000-8000-000000000002", B, zakaznik="Servis B", technici=["Jan Novák"]),
+        zaznam("a1000000-0000-4000-8000-000000000003", B, "planovano", zakaznik="Plán B", technici=["Petr Svoboda"]),
+    ]
+    mock.terminy = [
+        {"id": "tA", "typ": "montaz", "datum_od": A, "datum_do": A, "nazev": "Montáž A", "stav": "planovano", "termin_technici": [{"technik_id": T2}]},
+        {"id": "tB", "typ": "montaz", "datum_od": B, "datum_do": B, "nazev": "Montáž B", "stav": "planovano", "termin_technici": [{"technik_id": T1}]},
+        {"id": "tB2", "typ": "servis", "datum_od": B, "datum_do": B, "nazev": "Servis dvojice", "stav": "planovano",
+         "termin_technici": [{"technik_id": T3}, {"technik_id": T4}]},
+        {"id": "tHotovo", "typ": "servis", "datum_od": C, "datum_do": C, "nazev": "Dokončený", "stav": "dokonceno", "termin_technici": [{"technik_id": T1}]},
+    ]
+    mock.f["nepritomnosti"] = [
+        {"id": "n1", "technik_id": T3, "datum_od": A, "datum_do": A, "druh": "Dovolená", "cast_dne": "cely"},
+        {"id": "n2", "technik_id": T4, "datum_od": A, "datum_do": A, "druh": "Lékař", "cast_dne": "odpoledne"},
+        {"id": "n3", "technik_id": T2, "datum_od": B, "datum_do": B, "druh": "Školení", "cast_dne": "dopoledne"},
+    ]
+    page.evaluate("nacti()"); page.wait_for_timeout(600)
+    tecky = lambda d: page.eval_on_selector_all(f".kal-den[data-datum='{d}'] .kal-tecky i",
+                                                "e => e.map(x => [x.getAttribute('style'), x.getAttribute('title')])")
+    obs = lambda d: page.locator(f".kal-den[data-datum='{d}'] .kal-obs")
+    a = tecky(A)
+    over(nazev, "tečky: 4 technici v pořadí", len(a) == 4, str(a))
+    if len(a) == 4:
+        over(nazev, "tečky A: servis oranžová", a[0][0] == "background:var(--orange)" and a[0][1] == "Novák: servis – Hotový Alfa", str(a[0]))
+        over(nazev, "tečky A: montáž z termínu fialová + (plán)", a[1][0] == "background:var(--indigo)" and a[1][1] == "Svoboda: montáž – Montáž A (plán)", str(a[1]))
+        over(nazev, "tečky A: celý den nepřítomen červená", a[2][0] == "background:var(--red)" and a[2][1] == "Dvořák: Dovolená", str(a[2]))
+        over(nazev, "tečky A: odpoledne pryč = vpravo červená", a[3][0] == "background:linear-gradient(90deg, var(--green) 50%, var(--red) 50%)"
+             and "odpoledne lékař" in a[3][1], str(a[3]))
+    over(nazev, "obsazení A 2/2,5 šedě", obs(A).inner_text() == "2/2,5" and "plno" not in obs(A).get_attribute("class"), obs(A).inner_text())
+    b = tecky(B)
+    if len(b) == 4:
+        over(nazev, "tečky B: montáž má přednost před servisem", b[0][0] == "background:var(--indigo)", str(b[0]))
+        over(nazev, "tečky B: dopoledne pryč = vlevo červená (plán. záznam)", b[1][0] == "background:linear-gradient(90deg, var(--red) 50%, var(--orange) 50%)"
+             and "(plán)" in b[1][1] and "dopoledne školení" in b[1][1], str(b[1]))
+        over(nazev, "tečky B: termín dvojice servis", b[2][0] == b[3][0] == "background:var(--orange)", str(b[2:]))
+    over(nazev, "obsazení B 4/3,5 červeně (plno)", obs(B).inner_text() == "4/3,5" and "plno" in obs(B).get_attribute("class"), obs(B).inner_text())
+    c = tecky(C)
+    over(nazev, "tečky C: všichni volní (dokončený termín se nepočítá)", len(c) == 4 and all(x[0] == "background:var(--green)" and x[1].endswith(": volný") for x in c), str(c))
+    over(nazev, "obsazení C 0/4", obs(C).inner_text() == "0/4")
+    over(nazev, "tečky 8×8 px, mezera 3 px", page.evaluate(f"""(() => {{ const i = document.querySelector(".kal-den[data-datum='{A}'] .kal-tecky i");
+        const r = i.getBoundingClientRect(); return r.width === 8 && r.height === 8 && getComputedStyle(i.parentElement).columnGap === '3px'; }})()"""))
+    over(nazev, "obsazení 11 px", page.evaluate(f"getComputedStyle(document.querySelector(\".kal-den[data-datum='{A}'] .kal-obs\")).fontSize") == "11px")
+    vikend = page.eval_on_selector_all(".kal-den.vikend:not(.mimo)", "e => e.filter(x => x.querySelector('.kal-tecky')).length")
+    over(nazev, "žádné tečky o víkendu", vikend == 0 and page.locator(".kal-den.vikend:not(.mimo)").count() > 0)
+    over(nazev, "žádné tečky mimo měsíc", page.locator(".kal-den.mimo .kal-tecky").count() == 0)
+    svatky = page.evaluate("""(() => { const [y, m] = kalMesic.split('-').map(Number); return [...svatkyCR(y)]
+        .filter(d => d.startsWith(kalMesic) && new Date(d).getDay() % 6); })()""")
+    for s in svatky:
+        over(nazev, f"žádné tečky ve svátek {s}", page.locator(f".kal-den[data-datum='{s}'] .kal-tecky").count() == 0)
+    over(nazev, "pracovní dny mají tečky", page.locator(".kal-den:not(.mimo):not(.vikend) .kal-tecky").count() == len(dny))
+    leg = page.locator(".kal-legenda").inner_text()
+    over(nazev, "legenda teček", all(x in leg for x in ("Tečky = technici:", "volný", "servis", "montáž", "nepřítomen", "půl dne")), leg)
+    # šířky sloupců
+    sl = page.evaluate("getComputedStyle(document.querySelector('.plocha')).gridTemplateColumns").split()
+    px = [float(x.replace("px", "")) for x in sl]
+    over(nazev, "sloupce: levý 320 px", len(px) == 3 and px[0] == 320, str(sl))
+    over(nazev, "sloupce: seznam 360–440 px", len(px) == 3 and 360 <= px[1] <= 440, str(sl))
+    over(nazev, "sloupce: kalendář zbytek", len(px) == 3 and abs(sum(px) - w) < 2 and px[2] > px[1], str(sl))
+    over(nazev, "levý panel: Tento rok neusekaný", page.evaluate("""(() => { const b = document.querySelector("#seg-obdobi button[data-v='rok']");
+        const s = b.parentElement, r = b.getBoundingClientRect(), p = s.getBoundingClientRect();
+        return b.scrollWidth <= b.clientWidth + 1 && s.scrollWidth <= s.clientWidth + 1 && r.right <= p.right + 0.5; })()"""))
+    over(nazev, "kalendář bez vodorovného přetečení", page.evaluate("(() => { const k = document.querySelector('#kalendar'); return k.scrollWidth <= k.clientWidth + 1; })()"))
+    over(nazev, "stránka bez přetečení", not pretece(page))
+    page.hover(f".kal-den[data-datum='{A}'] .kal-tecky i >> nth=1")
+    snimek(page, f"{nazev.replace(' ', '_')}_5_tecky")
+    over(nazev, "tečky: bez chyb JS", not chyby_js, str(chyby_js)[:200])
+    ctx.close()
+
 def main():
     srv = server()
     base = f"http://127.0.0.1:{srv.server_address[1]}"
@@ -398,6 +474,7 @@ def main():
         for zar in ZARIZENI:
             try:
                 test_zarizeni(browser, base, zar)
+                if zar[1][0] >= 1400: test_tecky(browser, base, zar)
             except Exception as e:
                 CHYBY.append(f"{zar[0]}: výjimka {e!r}"[:300]); print(f"FAIL {zar[0]}: výjimka {e!r}"[:300])
         browser.close()

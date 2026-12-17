@@ -522,7 +522,7 @@ body.ne-admin .jen-admin { display: none !important; }
 }
 @keyframes blik { 0%, 40% { background: rgba(0, 122, 255, .18); } 100% { background: transparent; } }
 @media (min-width: 1400px) {
-  .plocha { grid-template-columns: 320px minmax(420px, 580px) minmax(0, 1fr); }
+  .plocha { grid-template-columns: 320px minmax(360px, 440px) minmax(0, 1fr); }   /* v35: užší seznam, širší kalendář */
   #hlavni { padding: 0 16px 40px; }
   .kalendar { display: block; overflow-y: auto; padding: 14px 24px 30px; border-left: .5px solid var(--sep); }
 }
@@ -598,6 +598,15 @@ body.bez-terminu #btn-termin-velky { display: none; }
 .technici-vyber button .fial { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #af52de; }
 .technici-vyber button .pul { font-size: 12px; color: var(--red); }
 .technici-vyber button.on .pul { color: #fff; }
+/* ===== v35: tečky techniků v kalendáři + širší kalendář ===== */
+.kal-hlden { display: flex; justify-content: space-between; align-items: baseline; gap: 2px; flex: none; }
+.kal-obs { font-size: 11px; color: var(--label2); font-variant-numeric: tabular-nums; }
+.kal-obs.plno { color: var(--red); font-weight: 700; }
+.kal-tecky { display: flex; flex-wrap: wrap; gap: 3px; min-height: 8px; flex: none; }
+.kal-tecky i { width: 8px; height: 8px; border-radius: 50%; display: block; }
+.kal-legenda { flex-wrap: wrap; row-gap: 4px; }
+.kal-legenda b { color: var(--label); font-weight: 600; }
+.kal-legenda .t { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
 .t-chyba { margin: 12px 0 0; padding: 10px 14px; border-radius: 10px; background: rgba(255, 59, 48, .12); color: var(--red); font-size: 15px; }
 </style>
 </head>
@@ -617,7 +626,7 @@ body.bez-terminu #btn-termin-velky { display: none; }
     <button class="velke-tlacitko" id="btn-prihlasit" type="submit">Přihlásit</button>
     <div class="chyba" id="p-chyba"></div>
   </form>
-  <div class="verze">verze 34 · Nový termín</div>
+  <div class="verze">verze 35 · tečky techniků v kalendáři</div>
 </section>
 
 <!-- ============ ÚČET ČEKÁ NA SCHVÁLENÍ ============ -->
@@ -1582,15 +1591,50 @@ function vykresliKalendar(vysledek = hotoveVyberu()) {
       datum === dnesek ? "dnes" : "", datum === kalVybrany ? "vybrany" : ""].filter(Boolean).join(" ");
     const akce = zaz.slice(0, 4).map((z) => `<span class="kal-akce ${z.typ === "montaz" ? "m" : "s"}" title="${esc(nazevZaznamu(z))}">${esc(nazevZaznamu(z))}</span>`).join("");
     bunky += `<button class="${tridy}" data-datum="${datum}"${zaz.length ? ` title="${zaz.length} ${zaz.length === 1 ? "záznam" : zaz.length <= 4 ? "záznamy" : "záznamů"}"` : ""}>
-      <span class="kal-cislo">${d.getDate()}</span>${akce}${zaz.length > 4 ? `<span class="kal-vic">+${zaz.length - 4}</span>` : ""}</button>`;
+      ${teckyDne(datum, i % 7 >= 5 || d.getMonth() !== m - 1)}${akce}${zaz.length > 4 ? `<span class="kal-vic">+${zaz.length - 4}</span>` : ""}</button>`;
   }
   const nazev = nazevMesice(kalMesic);
   el.innerHTML = `<div class="kal-hl"><h2>${esc(nazev.charAt(0).toUpperCase() + nazev.slice(1))}</h2>
       <div class="kal-nav"><button data-kal="-1" aria-label="Předchozí měsíc">‹</button><button data-kal="0">Dnes</button><button data-kal="1" aria-label="Další měsíc">›</button></div></div>
-    <div class="kal-legenda"><span><i style="background:var(--indigo)"></i>Montáž</span><span><i style="background:var(--orange)"></i>Servis</span></div>
+    <div class="kal-legenda"><span><i style="background:var(--indigo)"></i>Montáž</span><span><i style="background:var(--orange)"></i>Servis</span>
+      <span><b>Tečky = technici:</b></span><span><i class="t" style="background:var(--green)"></i>volný</span><span><i class="t" style="background:var(--orange)"></i>servis</span><span><i class="t" style="background:var(--indigo)"></i>montáž</span><span><i class="t" style="background:var(--red)"></i>nepřítomen</span><span><i class="t" style="background:linear-gradient(90deg, var(--red) 50%, var(--green) 50%)"></i>půl dne</span></div>
     <div class="kal-mriz" style="grid-template-rows: auto repeat(${tydnu}, minmax(48px, 1fr))">${["Po", "Út", "St", "Čt", "Pá", "So", "Ne"].map((x) => `<div class="kal-dt">${x}</div>`).join("")}${bunky}</div>
     ${vytizeniMesice(vysledek, kalMesic)}
     <div class="kal-pozn">Kalendář ukazuje záznamy podle filtrů vlevo. Klepnutím na den přeskočíš v seznamu na jeho záznamy.</div>`;
+}
+// v35: hlavička dne – číslo, obsazení (obsazeno/dostupných) a tečky aktivních techniků (pořadí jako v Nastavení)
+// zdroj: záznamy (hotové i plánované) + termíny plánovače (stav planovano) + nepřítomnosti; bez teček o víkendu, svátku a mimo měsíc
+const CAST_DNE = { dopoledne: "dopoledne", odpoledne: "odpoledne" };
+function teckyDne(datum, bezTecek) {
+  const cislo = `<span class="kal-cislo">${Number(datum.slice(8))}</span>`;
+  if (bezTecek || svatkyCR(Number(datum.slice(0, 4))).has(datum)) return cislo;
+  const terminyDne = planDb.terminy.filter((x) => x.stav === "planovano" && x.datum_od <= datum && datum <= x.datum_do);
+  let obsazeno = 0, dostupnych = 0;
+  const tecky = aktivniTechnici().map((t) => {
+    const id = String(t.id);
+    const n = planDb.nepritomnosti.find((x) => String(x.technik_id) === id && x.datum_od <= datum && datum <= x.datum_do);
+    const vyjezdy = [
+      ...zaznamy.filter((z) => z.datum_zasahu === datum && (z.technici || []).includes(t.jmeno))
+        .map((z) => ({ montaz: z.typ === "montaz", nazev: nazevZaznamu(z), plan: jePlan(z) })),
+      ...terminyDne.filter((x) => (x.termin_technici || []).some((r) => String(r.technik_id) === id))
+        .map((x) => ({ montaz: x.typ === "montaz", nazev: x.nazev, plan: true })),
+    ];
+    const v = vyjezdy.find((x) => x.montaz) || vyjezdy[0];   // montáž má přednost
+    let barva = v ? (v.montaz ? "var(--indigo)" : "var(--orange)") : "var(--green)";
+    let popis = v ? `${v.montaz ? "montáž" : "servis"} – ${v.nazev}${v.plan ? " (plán)" : ""}` : "volný";
+    if (n && n.cast_dne === "cely") { barva = "var(--red)"; popis = n.druh; }
+    else {
+      dostupnych += n ? 0.5 : 1;
+      if (v) obsazeno++;
+      if (n) {
+        barva = n.cast_dne === "dopoledne" ? `linear-gradient(90deg, var(--red) 50%, ${barva} 50%)` : `linear-gradient(90deg, ${barva} 50%, var(--red) 50%)`;
+        popis += `, ${CAST_DNE[n.cast_dne] || ""} ${n.druh.toLowerCase()}`;
+      }
+    }
+    return `<i style="background:${barva}" title="${esc(prijmeni(t.jmeno) + ": " + popis)}"></i>`;
+  }).join("");
+  const plno = dostupnych > 0 && obsazeno >= dostupnych;
+  return `<span class="kal-hlden">${cislo}<span class="kal-obs${plno ? " plno" : ""}" title="obsazeno / dostupných techniků">${obsazeno}/${fmtCislo(dostupnych)}</span></span><span class="kal-tecky">${tecky}</span>`;
 }
 $("#kalendar").addEventListener("click", (e) => {
   const nav = e.target.closest("[data-kal]");
