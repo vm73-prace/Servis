@@ -57,9 +57,9 @@ Mobilní PWA pro HVAC techniky: záznamy ze servisních výjezdů a montáží, 
 - SQL a RLS ověřit i druhým (neadmin) uživatelem a uživatelem, který má jen `klima`.
 
 ## Stav
-- **Verze 35 (17. 12. 2026, etapa 2 – tečky techniků v kalendáři), připraveno, NEnasazeno – čeká na Vladanovo OK, pak commit + push:**
+- **Verze 35 (17. 12. 2026, etapa 2 – tečky techniků v kalendáři) – nasazena 17. 12. 2026, commit `cceebfd`** (Pages ověřeno: `servis-v35`, „verze 35 · tečky techniků v kalendáři“). Živá kontrola teček probíhá přes chat; etapa 3 až po ní.
   `teckyDne(datum, bezTecek)` ve `vykresliKalendar()`: pod číslem dne tečka 8×8 px za každého aktivního technika (zelená volný, oranžová servis, fialová montáž – má přednost, červená celý den pryč, půlená při půldenní nepřítomnosti), vpravo obsazení `obsazeno/dostupných` (půl dne = 0,5; plno červeně). Zdroj: `zaznamy` (hotové i plánované, bez ohledu na filtry) + `planovac.terminy` stav planovano + `firma.nepritomnosti`. Bez teček o víkendu, ve svátek a mimo měsíc. Legenda doplněna. Od 1400 px sloupce `320px minmax(360px, 440px) 1fr`.
-  Omezení: termíny a nepřítomnosti se načítají od 1. dne předchozího měsíce (k `kalMesic` při načtení) – při listování kalendářem víc než měsíc zpět tečky nepřítomností / starších plánovaných termínů chybí (dokončené termíny se nepočítají tak jako tak).
+  Omezení načítání (od předchozího měsíce) – viz Otevřené otázky.
   Testy: `test_terminy.py` + `test_tecky()` na PC 1440/1600 (584 kontrol), `test_planovane.py` (290), obě VŠE OK. **Další krok:** po OK nasadit, pak etapa 3 (v36 Plánované z termínů + Dokončit).
 - **Verze 34 (17. 12. 2026, etapa 1 ze `ZADANI.md` – Nový termín) – nasazena 17. 12. 2026, commit `233ff9c`** (Pages ověřeno: `servis-v34`, „verze 34 · Nový termín“). **Živý test v ostré DB 17. 12. OK** (admin marekv@): termín zapsán do `planovac.terminy` i `termin_technici`, zákazník navázaný, místo doplněné z evidence, `zdroj=kancelar`, `stav=planovano`; testovací termín maže Vladan přes chat. Test role technik (Homer) až po etapě 3.
   PC: pod „+ Nový záznam“ tlačítko **Nový termín**; mobil: „+“ otevře action sheet Přidat (Nový záznam | Nový termín).
@@ -83,6 +83,7 @@ Mobilní PWA pro HVAC techniky: záznamy ze servisních výjezdů a montáží, 
 - Přístupy v Edge Functions (od 2026-11-14): `servis` zápis záznamu a cesty zpět jen s `'servis'` v `profily.aplikace`, přepis pole se `servis` nebo `klima`; `klima` jen schválený účet s `klima` (`klima_smi()`). Verify JWT zůstává vypnuté – funkce ověřují samy.
 
 ## Otevřené otázky
+- Tečky v kalendáři (v35): `planovac.terminy` a `firma.nepritomnosti` se načítají od 1. dne předchozího měsíce (k `kalMesic` při načtení). Při listování víc než měsíc zpět chybí nepřítomnosti a tehdy nedokončené termíny. Vladan zatím akceptuje (17. 12. 2026); řešení = donačíst při posunu měsíce.
 - README je prázdné – doplnit odkaz na appku a popis.
 
 ## Neměnit
