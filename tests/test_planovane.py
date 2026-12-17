@@ -145,7 +145,7 @@ def test_zarizeni(browser, base, zar):
     ctx, page, _, _ = otevri_appku(browser, base, zar, prihlasit=False)
     page.wait_for_selector("#prihlaseni:not(.skryto)", timeout=15000)
     over(nazev, "přihlášení: formulář vidět", page.locator("#p-email").is_visible())
-    over(nazev, "přihlášení: verze 32", "verze 32" in page.locator("#prihlaseni .verze").inner_text())
+    over(nazev, "přihlášení: verze 34", "verze 34" in page.locator("#prihlaseni .verze").inner_text())
     ctx.close()
 
     ctx, page, mock, chyby_js = otevri_appku(browser, base, zar)
@@ -307,7 +307,8 @@ def test_zarizeni(browser, base, zar):
     page.wait_for_timeout(400)
 
     # --- nový záznam: stav neposílá (výchozí hotovo z DB)
-    page.click("#btn-novy")
+    page.click("#btn-novy")   # v34: „+“ otevře nabídku Nový záznam / Nový termín
+    page.click("#plus-zaznam")
     page.wait_for_selector("#sheet.otevreno")
     page.wait_for_timeout(300)
     over(nazev, "nový: titulek Nový záznam", page.locator("#sheet-titul").inner_text() == "Nový záznam")

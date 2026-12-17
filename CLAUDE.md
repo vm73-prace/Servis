@@ -57,6 +57,13 @@ Mobilní PWA pro HVAC techniky: záznamy ze servisních výjezdů a montáží, 
 - SQL a RLS ověřit i druhým (neadmin) uživatelem a uživatelem, který má jen `klima`.
 
 ## Stav
+- **Verze 34 (17. 12. 2026, etapa 1 ze `ZADANI.md` – Nový termín), připraveno, NEnasazeno – čeká na Vladanovo OK, pak commit + push:**
+  PC: pod „+ Nový záznam“ tlačítko **Nový termín**; mobil: „+“ otevře action sheet Přidat (Nový záznam | Nový termín).
+  Formulář `#sheet-termin` zapisuje do `planovac.terminy` (+ `termin_technici`, `termin_materialy`; při chybě technici/materiál úklid = smazání termínu), `zdroj` technik/kancelar, `vytvoril` a `stav` z DB.
+  `nactiPlanovac()` v `nacti()` paralelně čte terminy + firma.* do `planDb`; při chybě body `.bez-terminu`, „+“ rovnou nový záznam, jeden toast.
+  Prázdné číselníky skryjí Materiál / Jednotku / Dvojice. Toast po uložení zatím jen „Termín uložen“ (Plánované z termínů = etapa 3).
+  Mimo zadání: v selectu Zařízení volba „Nevybráno“ (typ_zarizeni nepovinný). Testy: `tests/test_terminy.py` (530 kontrol, 7 zařízení) + `test_planovane.py` (upraveno na v34 a „+“ → nabídka), obě VŠE OK. Screenshoty `tests/screenshots/` necommitovat.
+  **Další krok:** po nasazení živý test RLS (admin, Homer jen pro sebe, účet jen s `klima`), pak etapa 2 (v35 tečky v kalendáři + šířky sloupců).
 - **16. 12. 2026 etapa A (DB, migrace `supabase/migrations/20261216212000_technici_zaznamy_fk_prevod_gmail.sql`):** `technici.user_id` = on delete set null, `zaznamy.user_id` = on delete restrict (účet se záznamy nejde smazat, záznamy je nutné nejdřív převést). 52 záznamů, 6 techniků a 16 souborů převedeno z Gmailu na marekv@. Gmail účet nevlastní žádná data, je připraven ke smazání (zatím nesmazán).
   - Upozornění: `kalibrace.*` (owner) a `opravneni.uzivatele` (user_id) mají stále on delete cascade na `auth.users`.
 - **Verze 33 (16. 12. 2026):** Edge Function `servis` (nasazená verze 19) má výchozí `STRUCT_MODEL` = `gpt-5.4-mini` (`gpt-5-mini` OpenAI vypnulo 11. 12. 2026 → `model_not_found`). Secret `STRUCT_MODEL` = `gpt-5.4-mini` zůstává nastavený; přepis dál `gpt-4o-transcribe`. Frontend beze změny funkcí, jen číslo verze a cache `servis-v33`.
