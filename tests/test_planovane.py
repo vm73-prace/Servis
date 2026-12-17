@@ -145,7 +145,7 @@ def test_zarizeni(browser, base, zar):
     ctx, page, _, _ = otevri_appku(browser, base, zar, prihlasit=False)
     page.wait_for_selector("#prihlaseni:not(.skryto)", timeout=15000)
     over(nazev, "přihlášení: formulář vidět", page.locator("#p-email").is_visible())
-    over(nazev, "přihlášení: verze 35", "verze 35" in page.locator("#prihlaseni .verze").inner_text())
+    over(nazev, "přihlášení: verze 36", "verze 36" in page.locator("#prihlaseni .verze").inner_text())
     ctx.close()
 
     ctx, page, mock, chyby_js = otevri_appku(browser, base, zar)

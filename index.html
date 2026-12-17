@@ -607,6 +607,8 @@ body.bez-terminu #btn-termin-velky { display: none; }
 .kal-legenda { flex-wrap: wrap; row-gap: 4px; }
 .kal-legenda b { color: var(--label); font-weight: 600; }
 .kal-legenda .t { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; vertical-align: -1px; }
+/* ===== v36: Plánované z termínů, značka Z plánu ===== */
+.znacky .z-planu { color: var(--blue); font-weight: 600; }
 .t-chyba { margin: 12px 0 0; padding: 10px 14px; border-radius: 10px; background: rgba(255, 59, 48, .12); color: var(--red); font-size: 15px; }
 </style>
 </head>
@@ -626,7 +628,7 @@ body.bez-terminu #btn-termin-velky { display: none; }
     <button class="velke-tlacitko" id="btn-prihlasit" type="submit">Přihlásit</button>
     <div class="chyba" id="p-chyba"></div>
   </form>
-  <div class="verze">verze 35 · tečky techniků v kalendáři</div>
+  <div class="verze">verze 36 · Plánované z termínů</div>
 </section>
 
 <!-- ============ ÚČET ČEKÁ NA SCHVÁLENÍ ============ -->
@@ -818,6 +820,7 @@ body.bez-terminu #btn-termin-velky { display: none; }
     <div class="sekce-hlavicka">Stav</div>
     <div class="form-skupina">
       <div class="pole"><label for="f-kontrola" style="width:auto">Ke kontrole</label><input type="checkbox" class="prepinac" id="f-kontrola"></div>
+      <div class="pole skryto" id="radek-dokoncena"><label for="f-dokoncena" style="width:auto">Akce dokončena</label><input type="checkbox" class="prepinac" id="f-dokoncena"></div>
       <div class="pole" id="radek-zapsal"><label>Zapsal</label><span class="hodnota" id="f-zapsal"></span></div>
     </div>
 
@@ -908,6 +911,7 @@ body.bez-terminu #btn-termin-velky { display: none; }
       <div class="pole svisle"><label for="t-pozn">Poznámka</label><textarea id="t-pozn" rows="1"></textarea></div>
       <div class="pole"><label>Zadal</label><span class="hodnota" id="t-zadal"></span></div>
     </div>
+    <div class="form-pozn" style="margin-top:8px">Po uložení se termín objeví v oddílu Plánované (s tlačítkem Dokončit) a v kalendáři přebarví tečky techniků.</div>
   </div>
 </section>
 
@@ -1093,7 +1097,7 @@ const ROZSAH = {
   dily: ["nahradni_dily"],
 };
 const SLOUPCE = "id,user_id,skupina,typ,uctovani,akce,datum_zasahu,vytvoreno,misto,zakaznik,zarizeni,predmet,servisni_ukony,technici,material,nahradni_dily," +
-  "prace_hod,cesta_tam_hod,cesta_zpet_hod,cesta_km,hodiny_technici,prepis,audio_cesta,fotky,ke_kontrole,stav,pozadavek";
+  "prace_hod,cesta_tam_hod,cesta_zpet_hod,cesta_km,hodiny_technici,prepis,audio_cesta,fotky,ke_kontrole,stav,pozadavek,termin_id";
 
 let uzivatel = null;
 let profil = null;     // můj profil { id, email, role, aktivni } – null = před migrací účtů
@@ -1376,7 +1380,9 @@ function fmtDatumDen(d) {
 
 function vykresli() {
   const vse = filtruj();
-  const plan = vse.filter(jePlan).sort((a, b) => (a.datum_zasahu || "").localeCompare(b.datum_zasahu || ""));
+  // v36: plánované = řádky v32 ze zaznamy + termíny z plánovače, společně od nejbližšího
+  const plan = [...vse.filter(jePlan), ...filtrujTerminy()]
+    .sort((a, b) => (a.datum_zasahu || a.datum_od || "").localeCompare(b.datum_zasahu || b.datum_od || ""));
   const vysledek = vse.filter((z) => !jePlan(z));
   vykresliKalendar(vysledek);
 
@@ -1447,6 +1453,7 @@ function vykresli() {
       if (z.uctovani) znacky.push(`<span class="uct">${IKONY.dokument}${NAZVY_UCTOVANI[z.uctovani]}</span>`);
       if (z.cesta_km != null) znacky.push(`<span>${montaz || !cestaZ ? IKONY.auto : ""}${fmtCislo(Number(z.cesta_km))} km</span>`);
       if (z.pozadavek) znacky.push(`<span>${IKONY.dokument}${esc(z.pozadavek)}</span>`);
+      if (z.termin_id) znacky.push(`<span class="z-planu">${IKONY.kalendar}${esc(zPlanu(z))}</span>`);
       if (z.fotky.length) znacky.push(`<span>${IKONY.foto}${z.fotky.length}</span>`);
       const popis = z.predmet || (!z.zakaznik && !z.misto && !z.akce ? z.prepis : "");
       return `<button class="bunka" data-id="${esc(z.id)}" data-datum="${esc(z.datum_zasahu || "")}">
@@ -1464,7 +1471,9 @@ function vykresli() {
   let html = "";
   if (plan.length) {
     html += `<div class="sekce-hlavicka" id="sekce-plan">Plánované · ${plan.length}</div><div class="skupina plan">`;
-    for (const z of plan) html += `<div class="plan-polozka">${karta(z)}<div class="plan-akce"><button type="button" class="btn-dokoncit" data-id="${esc(z.id)}">Dokončit</button></div></div>`;
+    for (const z of plan) html += z.datum_od
+      ? `<div class="plan-polozka">${kartaTerminu(z, zitra)}<div class="plan-akce"><button type="button" class="btn-dokoncit" data-termin="${esc(z.id)}">Dokončit</button></div></div>`
+      : `<div class="plan-polozka">${karta(z)}<div class="plan-akce"><button type="button" class="btn-dokoncit" data-id="${esc(z.id)}">Dokončit</button></div></div>`;
     html += "</div>";
   }
   for (const [k, polozky] of skupiny) {
@@ -1477,6 +1486,12 @@ function vykresli() {
 
 $("#seznam").addEventListener("click", (e) => {
   const d = e.target.closest(".btn-dokoncit");
+  if (d?.dataset.termin) {
+    if (LADENI) log("Dokončit termín", d.dataset.termin);
+    otevriZTerminu(planDb.terminy.find((x) => x.id === d.dataset.termin));
+    return;
+  }
+  if (e.target.closest(".bunka[data-termin]")) { toast("Termín uzavřeš tlačítkem Dokončit"); return; }
   if (d) {
     if (LADENI) log("Dokončit", d.dataset.id);
     otevri(zaznamy.find((z) => z.id === d.dataset.id), { dokoncit: true });
@@ -2224,6 +2239,8 @@ function otevri(z, { dokoncit = false } = {}) {
     if (ja) for (const h of hodnotyDnu.values()) if (!h.technici?.length) h.technici = [ja];
     $("#sheet-titul").textContent = "Dokončit výjezd";
   }
+  $("#radek-dokoncena").classList.add("skryto");
+  $("#f-dokoncena").checked = false;
   $("#btn-ulozit").textContent = aktualni.dokoncit ? "Dokončit" : "Uložit";
   if (jeVicedni()) vykresliDny();
   vykresliVyberTechniku();
@@ -2357,6 +2374,9 @@ async function ulozit({ zavrit = true } = {}) {
     const radek = {
       ...spolecne,
       ...(stavRadku ? { stav: stavRadku } : {}),
+      // v36: záznam z termínu – každý den nese stejné termin_id
+      ...(aktualni.termin_id ? { termin_id: aktualni.termin_id } : {}),
+      ...(aktualni.zTerminu ? { pozadavek: aktualni.pozadavek || null } : {}),
       skupina,
       datum_zasahu: den.datum,
       prace_hod: den.prace_hod,
@@ -2391,6 +2411,17 @@ async function ulozit({ zavrit = true } = {}) {
     if ((data?.length ?? 0) < smazat.length) toast("Některé dny nešlo smazat – nemáš k nim oprávnění", true);
   }
   log("uloženo", { upraveno: upravy.length, vlozeno: vlozit.length, smazano: smazat.length });
+  // v36: „Akce dokončena“ → uzavřít termín (kdo/kdy doplní trigger); záznam už je uložený
+  let terminChyba = null;
+  // (průběžné uložení kvůli fotkám termín neuzavírá – až finální Uložit)
+  if (zavrit && aktualni.zTerminu && $("#f-dokoncena").checked) {
+    const { data, error } = await sb.schema("planovac").from("terminy").update({ stav: "dokonceno" })
+      .eq("id", aktualni.termin_id).select("id");
+    if (error) terminChyba = error.message;
+    else if (!data?.length) terminChyba = "Termín nemůžeš uzavřít – nemáš k němu oprávnění.";
+    if (LADENI) log("termín uzavřen", { id: aktualni.termin_id, ok: !terminChyba });
+  }
+  if (zavrit && aktualni.zTerminu) { aktualni.zTerminu = false; $("#radek-dokoncena").classList.add("skryto"); }
 
   aktualni.isNew = false;
   aktualni.skupina = skupina;
@@ -2402,7 +2433,8 @@ async function ulozit({ zavrit = true } = {}) {
   $("#sekce-smazat").classList.remove("skryto");
   $("#btn-smazat").textContent = vice ? `Smazat všech ${dny.length} dní` : "Smazat záznam";
   zmeneno = true;
-  if (zavrit) { zavri(); toast(vice ? `Uloženo: ${dny.length} ${dny.length <= 4 ? "dny" : "dní"}` : "Uloženo"); }
+  if (terminChyba) toast(`Záznam uložen, ale termín zůstal otevřený: ${terminChyba}`, true);
+  if (zavrit) { zavri(); if (!terminChyba) toast(vice ? `Uloženo: ${dny.length} ${dny.length <= 4 ? "dny" : "dní"}` : "Uloženo"); }
 }
 
 // „+“ na mobilu: nabídka Nový záznam / Nový termín (bez plánovače rovnou nový záznam)
@@ -3162,7 +3194,7 @@ async function nactiPlanovac() {
     const od = posunMesic(zaklad, -1) + "-01";   // první den předchozího měsíce
     const P = sb.schema("planovac"), F = sb.schema("firma");
     const vysl = await Promise.all([
-      P.from("terminy").select("*,termin_technici(technik_id)").or(`stav.eq.planovano,datum_do.gte.${od}`).order("datum_od"),
+      P.from("terminy").select("*,termin_technici(technik_id),termin_materialy(material_id,mnozstvi,poradi)").or(`stav.eq.planovano,datum_do.gte.${od}`).order("datum_od"),
       F.from("nepritomnosti").select("id,technik_id,datum_od,datum_do,druh,cast_dne").gte("datum_do", od),
       F.from("dvojice").select("id,technik_a,technik_b"),
       F.from("materialy").select("id,nazev,jednotka").eq("aktivni", true).order("nazev"),
@@ -3403,7 +3435,7 @@ async function ulozTermin() {
   }
   zavriTermin();
   await nacti();
-  toast("Termín uložen");
+  toast("Termín uložen – je v Plánovaných a v kalendáři");
 }
 $("#t-zrusit").addEventListener("click", zavriTermin);
 $("#t-ulozit").addEventListener("click", async () => {
@@ -3418,6 +3450,111 @@ $("#t-ulozit").addEventListener("click", async () => {
 });
 
 $("#btn-termin-velky").addEventListener("click", () => otevriTermin(kalVybrany));
+
+// =============================================================
+//  v36: PLÁNOVANÉ Z TERMÍNŮ + DOKONČIT
+// =============================================================
+const dnuMezi = (od, doo) => Math.round((new Date(doo + "T12:00") - new Date(od + "T12:00")) / 864e5);
+const jmenoZakaznika = (id) => planDb.zakaznici.find((z) => z.id === id)?.nazev || "";
+const jmenaTechnikuTerminu = (x) => (x.termin_technici || [])
+  .map((r) => technici.find((t) => String(t.id) === String(r.technik_id))?.jmeno).filter(Boolean);
+// pole pro hledání podle segmentu Rozsah (termín nemá úkony, materiál ani díly v textu)
+const ROZSAH_TERMINU = { vse: ["nazev", "zakaznik", "misto", "predmet", "zarizeni"], akce: ["nazev"], misto: ["misto"],
+  zakaznik: ["zakaznik"], zarizeni: ["zarizeni"], predmet: ["predmet"] };
+function filtrujTerminy() {
+  if (!planDb.ok || stav.kontrola || stav.fotky) return [];   // termín nemá kontrolu ani fotky
+  const slova = norm(stav.q).split(/\s+/).filter(Boolean);
+  const pole = ROZSAH_TERMINU[stav.rozsah];
+  const [od, doo] = rozsahObdobi(stav.obdobi);
+  return planDb.terminy.filter((x) => {
+    if (x.stav !== "planovano") return false;
+    if (stav.typ !== "vse" && (x.typ || "servis") !== stav.typ) return false;
+    if (stav.technik && !jmenaTechnikuTerminu(x).includes(stav.technik)) return false;
+    if (od && (x.datum_do < od || x.datum_od > doo)) return false;
+    if (!slova.length) return true;
+    if (!pole) return false;
+    const n = { nazev: x.nazev, zakaznik: jmenoZakaznika(x.zakaznik_id), misto: [x.misto, x.adresa].join(" "),
+      predmet: x.predmet, zarizeni: [x.typ_zarizeni, x.vyrobce].join(" ") };
+    const text = pole.map((p) => norm(n[p] || "")).join(" ");
+    return slova.every((s) => text.includes(s));
+  });
+}
+// "St 16. – Pá 18. 12." (vícedenní), jinak "Čt 17. 12."
+function fmtRozsah(od, doo) {
+  if (od === doo) return fmtDatumDen(od);
+  const [, m1] = od.split("-").map(Number), [, m2] = doo.split("-").map(Number);
+  const prvni = fmtDatumDen(od);
+  return `${m1 === m2 ? prvni.replace(/\s*\d+\.\s*$/, "") : prvni} – ${fmtDatumDen(doo)}`;
+}
+function kartaTerminu(x, zitra) {
+  const dnesek = dnes();
+  const vicedni = x.datum_do > x.datum_od;
+  const dnesUvnitr = x.datum_od <= dnesek && dnesek <= x.datum_do;
+  const den = dnesUvnitr ? ["dnes", "Dnes"] : x.datum_od === zitra ? ["zitra", "Zítra"] : null;
+  const datum = `<span class="bunka-datum${den ? " " + den[0] : ""}">${den ? `${den[1]} · ` : ""}${esc(den && !vicedni ? fmtDatum(x.datum_od) : fmtRozsah(x.datum_od, x.datum_do))}</span>`;
+  const montaz = x.typ === "montaz";
+  const r2 = [jmenoZakaznika(x.zakaznik_id), x.misto].filter(Boolean).join(" · ");
+  const jmena = jmenaTechnikuTerminu(x);
+  const znacky = [];
+  if (vicedni && dnesUvnitr) znacky.push(`<span>${IKONY.kalendar}den ${dnuMezi(x.datum_od, dnesek) + 1} ze ${dnuMezi(x.datum_od, x.datum_do) + 1}</span>`);
+  if (x.cas) znacky.push(`<span>${IKONY.hodiny}${esc(String(x.cas).slice(0, 5))}</span>`);
+  if (jmena.length) znacky.push(`<span>${IKONY.osoba}${esc(jmena.map(prijmeni).join(", "))}</span>`);
+  if (x.ev_cislo) znacky.push(`<span>${IKONY.dokument}${esc(x.ev_cislo)}</span>`);
+  if (x.pozadavek) znacky.push(`<span>${IKONY.dokument}${esc(x.pozadavek)}</span>`);
+  return `<button class="bunka" data-termin="${esc(x.id)}" data-datum="${esc(x.datum_od)}">
+      <div class="bunka-telo">
+        <div class="bunka-r1 bunka-r0"><span class="stitek plan">Plánováno</span>${datum}</div>
+        <div class="bunka-r1"><span class="bunka-nazev">${montaz ? '<span class="stitek">Montáž</span>' : '<span class="stitek servis">Servis</span>'}${esc(x.nazev || "Bez názvu")}</span></div>
+        ${r2 ? `<div class="bunka-r2">${esc(r2)}</div>` : ""}
+        ${x.predmet ? `<div class="bunka-r3">${esc(x.predmet)}</div>` : ""}
+        ${znacky.length ? `<div class="znacky">${znacky.join("")}</div>` : ""}
+      </div>
+      <span class="sipka">${IKONY.sipka}</span>
+    </button>`;
+}
+// značka na kartě záznamu: „Z plánu“, u vícedenního termínu „Z plánu · den X/Y“
+function zPlanu(z) {
+  const x = planDb.terminy.find((t) => t.id === z.termin_id);
+  if (!x || x.datum_do <= x.datum_od || !z.datum_zasahu) return "Z plánu";
+  return `Z plánu · den ${dnuMezi(x.datum_od, z.datum_zasahu) + 1}/${dnuMezi(x.datum_od, x.datum_do) + 1}`;
+}
+// Dokončit z termínu = nový záznam předvyplněný z termínu (uloží se s termin_id)
+function otevriZTerminu(x) {
+  if (!x) return;
+  otevri(null);
+  const servis = x.typ !== "montaz";
+  aktualni.typ = servis ? "servis" : "montaz";
+  nastavTyp(aktualni.typ);
+  aktualni.uctovani = x.uctovani || null;
+  nastavUctovani(aktualni.uctovani);
+  aktualni.termin_id = x.id;
+  aktualni.zTerminu = true;
+  aktualni.pozadavek = x.pozadavek || null;
+  const dnesek = dnes();
+  $("#f-datum").value = x.datum_od <= dnesek && dnesek <= x.datum_do ? dnesek : x.datum_od;
+  const material = (x.termin_materialy || []).slice().sort((a, b) => (a.poradi || 0) - (b.poradi || 0)).map((r) => {
+    const m = planDb.materialy.find((mm) => mm.id === r.material_id);
+    return `${m?.nazev || "materiál"} – ${fmtCislo(Number(r.mnozstvi))} ${m?.jednotka || ""}`.trim();
+  }).join(", ");
+  const hodnoty = {
+    "#f-akce": servis ? "" : x.nazev,
+    "#f-zakaznik": jmenoZakaznika(x.zakaznik_id),
+    "#f-misto": [x.misto, x.adresa].filter(Boolean).join(", "),
+    "#f-zarizeni": [x.typ_zarizeni, x.vyrobce].filter(Boolean).join(", "),
+    "#f-predmet": [servis ? x.nazev : "", x.predmet].filter(Boolean).join(" – "),
+    "#f-material": material,
+  };
+  for (const [s, v] of Object.entries(hodnoty)) $(s).value = v || "";
+  const jmena = jmenaTechnikuTerminu(x);
+  const ja = technici.find((t) => t.ja)?.jmeno;
+  aktualni.technici = jmena.length ? serad(new Set(jmena)) : ja ? [ja] : [];
+  $("#radek-dokoncena").classList.remove("skryto");
+  $("#f-dokoncena").checked = x.datum_od === x.datum_do;   // jednodenní termín: výchozí zapnuto
+  $("#sheet-titul").textContent = "Dokončit termín";
+  vykresliVyberTechniku();
+  prepoctiClh();
+  requestAnimationFrame(() => document.querySelectorAll("#sheet textarea").forEach(prizpusobVysku));
+}
 const zavriPlus = () => $("#plus-pozadi").classList.add("skryto");
 $("#plus-zrusit").addEventListener("click", zavriPlus);
 $("#plus-pozadi").addEventListener("click", (e) => { if (e.target.id === "plus-pozadi") zavriPlus(); });

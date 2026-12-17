@@ -2,7 +2,7 @@
 # Supabase je NAHRAZENÁ falešnými daty (page.route, schéma podle hlavičky Accept-Profile / Content-Profile)
 # – ostrá DB se nečte ani nemění.
 # Spuštění:  python tests\test_terminy.py      (výstup: řádky FAIL + souhrn VŠE OK / N CHYB)
-# Screenshoty: tests\screenshots\v34\ (necommitovat)
+# Screenshoty: tests\screenshots\v36\ (necommitovat)
 import json, re, sys, urllib.parse
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -10,7 +10,7 @@ from playwright.sync_api import sync_playwright
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_planovane import zaznam, RELACE, server, html_se_safe_area, pretece, box, REF, UID, KOREN, d  # noqa: E402
 
-SNIMKY = KOREN / "tests" / "screenshots" / "v35"
+SNIMKY = KOREN / "tests" / "screenshots" / "v36"
 
 # (název, viewport, dpr, mobil, safe-area nahoře, dole)
 ZARIZENI = [
@@ -58,7 +58,7 @@ class Mock:
         self.terminy = [] if prazdne else [{"id": "t-existujici", "typ": "servis", "datum_od": d(0), "datum_do": d(1), "nazev": "Jiný výjezd",
                                             "stav": "planovano", "termin_technici": [{"technik_id": T4}]}]
         self.zaznamy = [zaznam("a0000000-0000-4000-8000-000000000001", d(-2), zakaznik="Hotový Alfa", technici=["Jan Novák"], prace_hod=2)]
-        self.post = []; self.delete = []; self.get = []
+        self.post = []; self.delete = []; self.get = []; self.patch = []; self.zaznamy_post = []; self.patch_chyba = False
 
     def obsluz(self, route):
         req = route.request
@@ -83,6 +83,11 @@ class Mock:
             if tab == "technici": return js(TECHNICI)
             if tab == "zaznamy":
                 if m == "GET": return js(self.zaznamy)
+                if m == "POST":
+                    telo = json.loads(req.post_data or "null")
+                    self.zaznamy_post.extend(telo if isinstance(telo, list) else [telo])
+                    for r in (telo if isinstance(telo, list) else [telo]):
+                        self.zaznamy.append({**zaznam(r["id"], r.get("datum_zasahu")), **r})
                 return route.fulfill(status=201, body="")
             return js([])
         if schema == "firma":
@@ -99,6 +104,16 @@ class Mock:
                     return js({"code": "P0001", "message": "Nelze přidělit: Karel Dvořák (dovolená) je v termínu nepřítomen.",
                                "hint": "nepritomnost", "details": None}, 400)
                 return route.fulfill(status=201, body="")
+            if m == "PATCH" and tab == "terminy":
+                telo = json.loads(req.post_data or "null")
+                id = urllib.parse.parse_qs(u.query)["id"][0].removeprefix("eq.")
+                self.patch.append((id, telo))
+                if self.patch_chyba:
+                    return js({"code": "P0001", "message": "Dokončený termín může znovu otevřít jen kancelář nebo admin.",
+                               "hint": "znovu_otevrit", "details": None}, 400)
+                for x in self.terminy:
+                    if x["id"] == id: x.update(telo)
+                return js([{"id": id}])
             if m == "DELETE":
                 self.delete.append((tab, urllib.parse.parse_qs(u.query)))
                 self.terminy = [t for t in self.terminy if t["id"] != NOVY_ID]
@@ -177,7 +192,7 @@ def test_zarizeni(browser, base, zar):
     kratke = nazev.replace(" ", "_")
     ctx, page, mock, chyby_js = otevri_appku(browser, base, zar)
     logy = page.logy
-    over(nazev, "verze 35", "verze 35" in page.locator("#prihlaseni .verze").inner_text())
+    over(nazev, "verze 36", "verze 36" in page.locator("#prihlaseni .verze").inner_text())
     over(nazev, "debug: počty z plánovače", any("plánovač načten" in l for l in logy), str([l for l in logy if "plánov" in l])[:200])
     over(nazev, "GET planovac.terminy + firma.*", "planovac.terminy" in mock.get and "firma.nepritomnosti" in mock.get
          and "firma.dvojice" in mock.get and "firma.materialy" in mock.get and "firma.zarizeni" in mock.get and "firma.zakaznici" in mock.get, str(mock.get))
@@ -314,7 +329,8 @@ def test_zarizeni(browser, base, zar):
     over(nazev, "uložení: toast", "Termín uložen" in page.locator("#toast").inner_text())
     over(nazev, "uložení: znovu načteno", mock.get.count("planovac.terminy") >= 2)
     over(nazev, "debug: zápis termínu bez telefonu", any("termín zapsán" in l for l in logy) and not any("777 123 456" in l for l in logy))
-    over(nazev, "v32 seznam beze změny", page.locator("#seznam .bunka").count() == 1)
+    over(nazev, "seznam hotových beze změny", page.locator(".skupina:not(.plan) .bunka").count() == 1)
+    over(nazev, "nový termín je v Plánovaných", page.locator(f".skupina.plan .bunka[data-termin='{NOVY_ID}']").count() == 1)
 
     # --- montáž: servisní pole skrytá, neposílají se
     mock.post.clear()
@@ -466,6 +482,168 @@ def test_tecky(browser, base, zar):
     over(nazev, "tečky: bez chyb JS", not chyby_js, str(chyby_js)[:200])
     ctx.close()
 
+# ---------- v36: Plánované z termínů + Dokončit ----------
+TA, TB, TC = "ta000000-0000-4000-8000-000000000001", "tb000000-0000-4000-8000-000000000001", "tc000000-0000-4000-8000-000000000001"
+P1 = "b0000000-0000-4000-8000-000000000001"
+
+def data_plan(mock):
+    mock.zaznamy = [
+        zaznam("a0000000-0000-4000-8000-000000000001", d(-2), zakaznik="Hotový Alfa", technici=["Jan Novák"], prace_hod=2),
+        zaznam("a0000000-0000-4000-8000-000000000002", d(-1), typ="montaz", akce="Montáž Gama", technici=["Jan Novák"], termin_id=TA, prace_hod=8),
+        zaznam("a0000000-0000-4000-8000-000000000003", d(-3), zakaznik="Starý plán", termin_id="neznamy-termin"),
+        zaznam(P1, d(2), "planovano", zakaznik="Plán v32", misto="Strakonice", pozadavek="P-2026-020"),
+    ]
+    mock.terminy = [
+        {"id": TC, "typ": "servis", "datum_od": d(5), "datum_do": d(5), "nazev": "Pozdější revize", "stav": "planovano", "termin_technici": [], "termin_materialy": []},
+        {"id": TA, "typ": "montaz", "datum_od": d(-1), "datum_do": d(1), "nazev": "Montáž Gama", "zakaznik_id": Z1, "misto": "Písek", "adresa": "Hlavní 5",
+         "ev_cislo": "EV-5", "stav": "planovano", "termin_technici": [{"technik_id": T1}, {"technik_id": T2}], "termin_materialy": []},
+        {"id": TB, "typ": "servis", "datum_od": d(0), "datum_do": d(0), "nazev": "Servis Delta", "zakaznik_id": Z1, "misto": "Tábor", "predmet": "Kontrola úniku",
+         "typ_zarizeni": "VZT", "vyrobce": "Atrea", "pozadavek": "P-2026-031", "uctovani": None, "cas": "09:00:00", "stav": "planovano",
+         "termin_technici": [{"technik_id": T2}], "termin_materialy": [{"material_id": M2, "mnozstvi": 2.5, "poradi": 0}]},
+        {"id": "td-hotovy", "typ": "servis", "datum_od": d(0), "datum_do": d(0), "nazev": "Dokončený", "stav": "dokonceno", "termin_technici": [], "termin_materialy": []},
+    ]
+
+def poradi_planu(page):
+    return page.eval_on_selector_all(".skupina.plan .bunka", "e => e.map(x => x.dataset.termin || x.dataset.id)")
+
+def dokoncit_termin(page, id):
+    page.locator(f".plan-polozka:has(.bunka[data-termin='{id}']) .btn-dokoncit").click()
+    page.wait_for_selector("#sheet.otevreno"); page.wait_for_timeout(400)
+
+def zapnuti_technici_formulare(page):
+    return [x.replace("✓", "").strip() for x in page.locator("#f-technici button.on").all_inner_texts()]
+
+def test_plan(browser, base, zar):
+    nazev, (w, h), _, mobil, top, bottom = zar
+    kratke = nazev.replace(" ", "_")
+    ctx, page, mock, chyby_js = otevri_appku(browser, base, zar)
+    data_plan(mock)
+    page.evaluate("nacti()"); page.wait_for_timeout(600)
+    over(nazev, "Plánované: termíny + v32 od nejbližšího", poradi_planu(page) == [TA, TB, P1, TC], str(poradi_planu(page)))
+    over(nazev, "Plánované: hlavička 4", "· 4" in page.locator("#sekce-plan").inner_text())
+    over(nazev, "Plánované: dokončený termín skrytý", page.locator(".bunka[data-termin='td-hotovy']").count() == 0)
+    ka = page.locator(f".bunka[data-termin='{TA}']")
+    ta = ka.inner_text()
+    over(nazev, "karta vícedenní: Dnes červeně", ka.locator(".bunka-datum.dnes").count() == 1 and "Dnes" in ta)
+    over(nazev, "karta vícedenní: rozsah od–do", "–" in ka.locator(".bunka-datum").inner_text(), ka.locator(".bunka-datum").inner_text())
+    over(nazev, "karta vícedenní: den 2 ze 3", "den 2 ze 3" in ta, ta)
+    over(nazev, "karta: štítky Plánováno + Montáž", ka.locator(".stitek.plan").count() == 1 and "MONTÁŽ" in ka.locator(".bunka-nazev").inner_text().upper())
+    over(nazev, "karta: zákazník · místo, technici, ev. číslo", "Alfa s.r.o. · Písek" in ta and "Novák, Svoboda" in ta and "EV-5" in ta, ta)
+    kb = page.locator(f".bunka[data-termin='{TB}']").inner_text()
+    over(nazev, "karta jednodenní: Dnes, požadavek, čas", "Dnes" in kb and "P-2026-031" in kb and "09:00" in kb, kb)
+    over(nazev, "Dokončit u každé plánované", page.locator(".skupina.plan .btn-dokoncit").count() == 4)
+    over(nazev, "souhrn jen hotové (3)", page.locator("#s-pocet").inner_text().strip() == "3", page.locator("#s-pocet").inner_text())
+    zp = page.locator(".bunka[data-id='a0000000-0000-4000-8000-000000000002'] .z-planu")
+    over(nazev, "značka Z plánu · den 1/3", zp.count() == 1 and zp.inner_text().strip() == "Z plánu · den 1/3", zp.inner_text() if zp.count() else "")
+    zp2 = page.locator(".bunka[data-id='a0000000-0000-4000-8000-000000000003'] .z-planu")
+    over(nazev, "značka Z plánu (termín nenačten)", zp2.count() == 1 and zp2.inner_text().strip() == "Z plánu")
+    over(nazev, "Z plánu modře", "0, 122, 255" in page.evaluate("getComputedStyle(document.querySelector('.z-planu')).color"))
+    over(nazev, "bez vodorovného přetečení", not pretece(page))
+    b = page.locator(f".plan-polozka:has(.bunka[data-termin='{TA}']) .btn-dokoncit")
+    page.evaluate(f"document.querySelector(\".plan-polozka:has(.bunka[data-termin='{TA}']) .btn-dokoncit\").scrollIntoView({{block:'center'}})")
+    bb = b.bounding_box()
+    over(nazev, "Dokončit termínu ≥ 44 px a ve viewportu", bb and bb["height"] >= 44 and bb["y"] >= top and bb["y"] + bb["height"] <= h - bottom and bb["x"] + bb["width"] <= w, str(bb))
+    page.evaluate("window.scrollTo(0,0); document.querySelector('#hlavni').scrollTop = 0")
+    page.wait_for_timeout(200)
+    if nazev in ("iPhone 14 Pro Max", "Pixel 7", "PC 1440", "PC 1600"): snimek(page, f"{kratke}_6_planovane")
+
+    # --- filtry
+    page.click("#seg-typ button[data-v='montaz']"); page.wait_for_timeout(150)
+    over(nazev, "filtr Montáž: jen termín Gama", poradi_planu(page) == [TA], str(poradi_planu(page)))
+    page.click("#seg-typ button[data-v='vse']")
+    page.fill("#hledat", "Delta"); page.wait_for_timeout(150)
+    over(nazev, "hledání v názvu", poradi_planu(page) == [TB], str(poradi_planu(page)))
+    page.fill("#hledat", "alfa s.r.o"); page.wait_for_timeout(150)
+    over(nazev, "hledání v zákazníkovi", poradi_planu(page) == [TA, TB], str(poradi_planu(page)))
+    page.fill("#hledat", "úniku"); page.wait_for_timeout(150)
+    over(nazev, "hledání v předmětu", poradi_planu(page) == [TB], str(poradi_planu(page)))
+    page.fill("#hledat", "Písek"); page.wait_for_timeout(150)
+    over(nazev, "hledání v místě", poradi_planu(page) == [TA], str(poradi_planu(page)))
+    page.fill("#hledat", ""); page.wait_for_timeout(150)
+    page.select_option("#f-technik", "Petr Svoboda"); page.wait_for_timeout(150)
+    over(nazev, "filtr technika", poradi_planu(page) == [TA, TB], str(poradi_planu(page)))
+    page.select_option("#f-technik", ""); page.wait_for_timeout(150)
+    page.click("#f-kontrola-pil"); page.wait_for_timeout(150)
+    over(nazev, "Ke kontrole: termíny skryté", page.locator(".bunka[data-termin]").count() == 0)
+    page.click("#f-kontrola-pil"); page.wait_for_timeout(150)
+
+    # --- v32 Dokončit dál funguje
+    page.locator(f".plan-polozka:has(.bunka[data-id='{P1}']) .btn-dokoncit").click()
+    page.wait_for_selector("#sheet.otevreno"); page.wait_for_timeout(300)
+    over(nazev, "v32 Dokončit: titulek Dokončit výjezd", page.locator("#sheet-titul").inner_text() == "Dokončit výjezd")
+    over(nazev, "v32 Dokončit: bez přepínače Akce dokončena", not page.locator("#radek-dokoncena").is_visible())
+    page.click("#btn-zrusit"); page.wait_for_timeout(400)
+
+    # --- Dokončit jednodenní termín → záznam s termin_id + uzavření termínu
+    dokoncit_termin(page, TB)
+    over(nazev, "Dokončit termín: titulek", page.locator("#sheet-titul").inner_text() == "Dokončit termín")
+    over(nazev, "Dokončit termín: datum dnes", page.input_value("#f-datum") == d(0))
+    over(nazev, "Dokončit termín: předvyplněno", page.input_value("#f-zakaznik") == "Alfa s.r.o." and page.input_value("#f-misto") == "Tábor"
+         and page.input_value("#f-zarizeni") == "VZT, Atrea" and page.input_value("#f-predmet") == "Servis Delta – Kontrola úniku"
+         and page.input_value("#f-material") == "Chladivo R32 – 2,5 kg",
+         str([page.input_value(s) for s in ("#f-zakaznik", "#f-misto", "#f-zarizeni", "#f-predmet", "#f-material")]))
+    over(nazev, "Dokončit termín: technici z termínu", zapnuti_technici_formulare(page) == ["Petr Svoboda"], str(zapnuti_technici_formulare(page)))
+    over(nazev, "Akce dokončena: vidět a zapnuto (jednodenní)", page.locator("#radek-dokoncena").is_visible() and page.is_checked("#f-dokoncena"))
+    page.evaluate("document.querySelector('#radek-dokoncena').scrollIntoView({block:'center'})"); page.wait_for_timeout(200)
+    rb = box(page, "#radek-dokoncena")
+    over(nazev, "Akce dokončena ve viewportu", rb and rb["y"] >= top and rb["y"] + rb["height"] <= h - bottom, str(rb))
+    if nazev in ("iPhone 14 Pro Max", "Pixel 7", "PC 1440", "PC 1600"): snimek(page, f"{kratke}_7_dokoncit_termin")
+    page.fill("#f-prace", "2")
+    page.click("#btn-ulozit")
+    page.wait_for_selector("#sheet:not(.otevreno)", timeout=5000); page.wait_for_timeout(600)
+    r = mock.zaznamy_post[-1] if mock.zaznamy_post else {}
+    over(nazev, "záznam z termínu: termin_id, požadavek, datum", r.get("termin_id") == TB and r.get("pozadavek") == "P-2026-031"
+         and r.get("datum_zasahu") == d(0) and r.get("typ") == "servis" and r.get("technici") == ["Petr Svoboda"], str(r)[:250])
+    over(nazev, "záznam z termínu: bez stav (hotovo z DB)", "stav" not in r)
+    over(nazev, "Akce dokončena → PATCH terminy stav dokonceno", mock.patch == [(TB, {"stav": "dokonceno"})], str(mock.patch))
+    over(nazev, "po uzavření: termín zmizel z Plánovaných", page.locator(f".bunka[data-termin='{TB}']").count() == 0)
+    zp3 = page.locator(f".bunka[data-id='{r.get('id')}'] .z-planu")
+    over(nazev, "nový záznam má značku Z plánu", zp3.count() == 1 and zp3.inner_text().strip() == "Z plánu")
+
+    # --- Dokončit vícedenní termín (dnes uvnitř) bez uzavření → termín zůstává
+    mock.patch.clear()
+    dokoncit_termin(page, TA)
+    over(nazev, "vícedenní: datum dnes, akce = název", page.input_value("#f-datum") == d(0) and page.input_value("#f-akce") == "Montáž Gama")
+    over(nazev, "vícedenní: místo + adresa", page.input_value("#f-misto") == "Písek, Hlavní 5", page.input_value("#f-misto"))
+    over(nazev, "vícedenní: přepínač vypnutý", page.locator("#radek-dokoncena").is_visible() and not page.is_checked("#f-dokoncena"))
+    over(nazev, "vícedenní: technici Novák + Svoboda", sorted(zapnuti_technici_formulare(page)) == ["Jan Novák", "Petr Svoboda"], str(zapnuti_technici_formulare(page)))
+    page.click("#btn-ulozit")
+    page.wait_for_selector("#sheet:not(.otevreno)", timeout=5000); page.wait_for_timeout(600)
+    r = mock.zaznamy_post[-1] if mock.zaznamy_post else {}
+    over(nazev, "vícedenní: záznam s termin_id, montáž", r.get("termin_id") == TA and r.get("typ") == "montaz" and r.get("akce") == "Montáž Gama", str(r)[:200])
+    over(nazev, "vícedenní: termín neuzavřen", not mock.patch and page.locator(f".bunka[data-termin='{TA}']").count() == 1)
+    zp4 = page.locator(f".bunka[data-id='{r.get('id')}'] .z-planu")
+    over(nazev, "vícedenní: Z plánu · den 2/3", zp4.count() == 1 and zp4.inner_text().strip() == "Z plánu · den 2/3", zp4.inner_text() if zp4.count() else "")
+
+    # --- budoucí termín bez techniků: datum od, přihlášený technik; Zrušit nic nezapíše
+    n0 = len(mock.zaznamy_post)
+    dokoncit_termin(page, TC)
+    over(nazev, "budoucí: datum = datum_od", page.input_value("#f-datum") == d(5))
+    over(nazev, "budoucí: technik = přihlášený", zapnuti_technici_formulare(page) == ["Jan Novák"], str(zapnuti_technici_formulare(page)))
+    page.click("#btn-zrusit"); page.wait_for_timeout(400)
+    over(nazev, "Zrušit: nic nezapsáno", len(mock.zaznamy_post) == n0 and not mock.patch)
+    # běžný nový záznam: bez přepínače a bez termin_id
+    if mobil: page.click("#btn-novy"); page.click("#plus-zaznam")
+    else: page.click("#btn-novy-velky")
+    page.wait_for_selector("#sheet.otevreno"); page.wait_for_timeout(300)
+    over(nazev, "nový záznam: bez přepínače Akce dokončena", not page.locator("#radek-dokoncena").is_visible())
+    page.fill("#f-zakaznik", "Běžný")
+    page.click("#btn-ulozit"); page.wait_for_timeout(700)
+    r = mock.zaznamy_post[-1] if mock.zaznamy_post else {}
+    over(nazev, "nový záznam: bez termin_id a pozadavek", "termin_id" not in r and "pozadavek" not in r, str(r)[:150])
+
+    # --- chyba při uzavření termínu (trigger znovu_otevrit) → záznam uložen, chyba česky
+    mock.patch_chyba = True
+    dokoncit_termin(page, TC)
+    page.check("#f-dokoncena")
+    page.click("#btn-ulozit"); page.wait_for_timeout(900)
+    over(nazev, "chyba uzavření: záznam uložen", mock.zaznamy_post[-1].get("termin_id") == TC)
+    over(nazev, "chyba uzavření: hláška česky", "termín zůstal otevřený" in page.locator("#toast").inner_text()
+         and "kancelář nebo admin" in page.locator("#toast").inner_text(), page.locator("#toast").inner_text())
+    over(nazev, "chyba uzavření: termín dál v Plánovaných", page.locator(f".bunka[data-termin='{TC}']").count() == 1)
+    over(nazev, "v36: bez chyb JS", not chyby_js, str(chyby_js)[:200])
+    ctx.close()
+
 def main():
     srv = server()
     base = f"http://127.0.0.1:{srv.server_address[1]}"
@@ -475,6 +653,7 @@ def main():
             try:
                 test_zarizeni(browser, base, zar)
                 if zar[1][0] >= 1400: test_tecky(browser, base, zar)
+                test_plan(browser, base, zar)
             except Exception as e:
                 CHYBY.append(f"{zar[0]}: výjimka {e!r}"[:300]); print(f"FAIL {zar[0]}: výjimka {e!r}"[:300])
         browser.close()
