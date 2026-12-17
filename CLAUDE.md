@@ -57,7 +57,7 @@ Mobilní PWA pro HVAC techniky: záznamy ze servisních výjezdů a montáží, 
 - SQL a RLS ověřit i druhým (neadmin) uživatelem a uživatelem, který má jen `klima`.
 
 ## Stav
-- **Verze 34 (17. 12. 2026, etapa 1 ze `ZADANI.md` – Nový termín), připraveno, NEnasazeno – čeká na Vladanovo OK, pak commit + push:**
+- **Verze 34 (17. 12. 2026, etapa 1 ze `ZADANI.md` – Nový termín) – nasazena 17. 12. 2026, commit `233ff9c`** (Pages ověřeno: `servis-v34`, „verze 34 · Nový termín“). Živý test RLS probíhá přes chat; etapa 2 až po jeho výsledku.
   PC: pod „+ Nový záznam“ tlačítko **Nový termín**; mobil: „+“ otevře action sheet Přidat (Nový záznam | Nový termín).
   Formulář `#sheet-termin` zapisuje do `planovac.terminy` (+ `termin_technici`, `termin_materialy`; při chybě technici/materiál úklid = smazání termínu), `zdroj` technik/kancelar, `vytvoril` a `stav` z DB.
   `nactiPlanovac()` v `nacti()` paralelně čte terminy + firma.* do `planDb`; při chybě body `.bez-terminu`, „+“ rovnou nový záznam, jeden toast.
